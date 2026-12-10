@@ -288,7 +288,7 @@ struct SliderSheet: View {
     }
 }
 
-/// Android's secondary button beside Apply (Ui.secondaryButton): the raised grey, the page's text.
+/// Android's secondary button beside Apply (Ui.secondaryButton): the raised grey with its outline, the page's text.
 struct ControlSecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -298,7 +298,7 @@ struct ControlSecondaryButtonStyle: ButtonStyle {
             .padding(.vertical, VoltMetrics.buttonPaddingVertical)
             .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
             .foregroundStyle(VoltPalette.text)
-            .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
+            .voltSecondaryButtonFrame()
             .voltPress(configuration.isPressed, tint: VoltPress.secondaryTint)
     }
 }

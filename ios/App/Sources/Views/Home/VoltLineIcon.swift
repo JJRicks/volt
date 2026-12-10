@@ -27,9 +27,15 @@ struct VoltLineIcon: View {
 
     var body: some View {
         if VoltLineIcon.drawn.contains(key) || VoltLineIcon.drawnForSetup.contains(key) || VoltLineIcon.drawnForRiding.contains(key) {
+            // The canvas has `bleed` grid units of room on every side beyond the icon's square, which it keeps for
+            // layout: a stroke that reaches past the 24-unit grid (the speaker's outer wave ends at 25.9) is drawn
+            // whole instead of cut at the square's edge (owner, Dec 9: About's Notifications speaker).
+            let room = size * VoltLineIcon.bleed / 24
             Canvas { context, canvas in
-                VoltLineIcon.draw(key, in: &context, side: min(canvas.width, canvas.height))
+                context.translateBy(x: room, y: room)
+                VoltLineIcon.draw(key, in: &context, side: min(canvas.width, canvas.height) - 2 * room)
             }
+            .frame(width: size + 2 * room, height: size + 2 * room)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
         } else {
@@ -39,6 +45,9 @@ struct VoltLineIcon: View {
                 .accessibilityHidden(true)
         }
     }
+
+    /// The room, in grid units, a drawn icon may reach past its 24-unit square on each side without being cut.
+    static let bleed: CGFloat = 3
 
     /// One icon into a square of `side` points, in the context's foreground style or the shading given.
     static func draw(_ key: String, in context: inout GraphicsContext, side: CGFloat, shading: GraphicsContext.Shading = .foreground) {

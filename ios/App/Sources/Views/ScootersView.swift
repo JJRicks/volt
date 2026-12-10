@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 import VoltKit
 
 struct ScootersView: View {
+    /// MoreScreen.profiles (:929): Add a scooter's bottom margin.
+    static let addGap: CGFloat = 18
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var router: Router
     @State private var forgetting: ScooterRow?
@@ -84,6 +86,8 @@ struct ScootersView: View {
                 }
             }
             .buttonStyle(.voltTile())
+            // MoreScreen.profiles: 18 dp under Add a scooter (the page's 10 pt card gap plus this), D8.
+            .padding(.bottom, ScootersView.addGap - VoltMetrics.cardGap)
 
             // Saved scooter data Volt can't read (SavedScooterStore.held, design A): the notice and Set it aside, between
             // Add a scooter and the cards, as Android's heldNotice.
@@ -120,10 +124,10 @@ struct ScootersView: View {
             SettingsGroup {
                 SettingsActionRow(title: L.telemetryRefresh, value: ConnectionSettings.refreshValue(model.refreshMs), style: .more,
                                   icon: "clock", identifier: "telemetry-refresh") { router.settingsSheet = .telemetryRefresh }
-                Divider().overlay(VoltPalette.outline).padding(.leading, 18)
+                SettingsDivider()
                 SettingsToggleRow(title: L.autoConnect, style: .more, icon: "bluetooth",
                                   isOn: Binding(get: { model.autoConnect }, set: { model.autoConnect = $0 }))
-                Divider().overlay(VoltPalette.outline).padding(.leading, 18)
+                SettingsDivider()
                 SettingsToggleRow(title: L.backgroundConnection, subtitle: L.backgroundConnectionSub, style: .more, icon: "bluetooth",
                                   isOn: Binding(get: { model.backgroundConnection }, set: { model.backgroundConnection = $0 }))
             }
@@ -267,15 +271,17 @@ struct ScooterCard: View {
         // status 8 dp under them, the model 8 dp under that, "Last connected" 5 dp under it, the button 12 dp under it.
         VoltCard(padding: VoltMetrics.scooterCardPadding, outlined: true) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: VoltMetrics.scooterPictureGap) {
+                // MoreScreen.ScooterCard's top row (:1010-1025, CENTER_VERTICAL): the picture, the name 10 dp after it,
+                // and the pencil 8 dp after the name, centred on the 58 dp picture row (D10).
+                HStack(alignment: .center, spacing: 0) {
                     // At the accessibility sizes the name takes the picture's room, so it never breaks inside a word.
-                    if !typeSize.isAccessibilitySize { picture }
+                    if !typeSize.isAccessibilitySize { picture.padding(.trailing, VoltMetrics.scooterPictureGap) }
                     Text(row.title)
                         .font(VoltType.scooterName.font)
                         .foregroundStyle(VoltPalette.text)
                         .lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.trailing, VoltMetrics.scooterMenu)
+                    pencil.padding(.leading, ScooterCard.pencilGap)
                 }
                 if state.stateLine {
                     ViewThatFits(in: .horizontal) {
@@ -312,8 +318,6 @@ struct ScooterCard: View {
                     } else {
                         Button(TextCatalog.string("more_scooters_use"), action: use)
                             .buttonStyle(VoltSecondaryButtonStyle())
-                            .overlay(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
-                                .strokeBorder(VoltPalette.outline, lineWidth: 1))
                             .accessibilityLabel(TextCatalog.string("more_scooters_use_named", row.title))
                             .accessibilityIdentifier("scooter-use")
                             .voltRevealed()
@@ -327,21 +331,6 @@ struct ScooterCard: View {
             .voltReveals(ScooterCard.reveals(state))
             .onChange(of: scenePhase) { _, phase in if phase != .active { accountShown = false } }
             .onChange(of: state.account) { _, number in if number == nil { accountShown = false } }
-            .overlay(alignment: .topTrailing) {
-                Button(action: edit) {
-                    // Android's pencil button (MoreScreen.java:1000-1004): an 18 dp glyph on a raised 48 dp square, 14 dp corners.
-                    Image(systemName: "pencil")
-                        .voltSymbol(18, weight: .semibold)
-                        .foregroundStyle(VoltPalette.muted)
-                        .frame(width: VoltMetrics.scooterMenu, height: VoltMetrics.scooterMenu)
-                        .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.voltRow)
-                // MoreScreen :3356: "Edit <name>", its tooltip "Edit scooter".
-                .accessibilityLabel(TextCatalog.string("more_scooters_edit_named", row.title))
-                .accessibilityIdentifier("scooter-edit")
-            }
         }
     }
 
@@ -352,6 +341,25 @@ struct ScooterCard: View {
         UIPasteboard.general.setItems([[UTType.plainText.identifier: number.digits]],
                                       options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
         notify(TextCatalog.string("more_scooters_account_copied"))
+    }
+
+    /// MoreScreen.ScooterCard's pencil (:1018-1023): Ui.icon("pencil") at 18 dp in the muted colour, on a raised 48 dp
+    /// square with 14 dp corners.
+    static let pencilGap: CGFloat = 8
+
+    private var pencil: some View {
+        Button(action: edit) {
+            VoltLineIcon(key: "pencil", size: 18)
+                .foregroundStyle(VoltPalette.muted)
+                .frame(width: VoltMetrics.scooterMenu, height: VoltMetrics.scooterMenu)
+                .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
+                .contentShape(Rectangle())
+        }
+        // The pencil's ripple: the accent at 30/255 in its 14 dp corners.
+        .buttonStyle(VoltPressStyle(tint: VoltPress.secondaryTint, shape: .rounded(VoltMetrics.buttonRadius)))
+        // MoreScreen :3356: "Edit <name>", its tooltip "Edit scooter".
+        .accessibilityLabel(TextCatalog.string("more_scooters_edit_named", row.title))
+        .accessibilityIdentifier("scooter-edit")
     }
 
     /// The 52 × 58 dp picture: the model's photo fitted inside, else the 28 dp scooter glyph centred.
@@ -437,7 +445,10 @@ struct ScooterAccountRow: View {
         }
     }
 
-    /// Ui.chip: 12.5 sp, 14 pt either side, on the raised fill, a 48 pt tall target.
+    /// The Show / Copy pills' drawn height.
+    static let pillHeight: CGFloat = 48
+
+    /// Ui.chip: 12.5 sp, 14 pt either side, on the raised fill, drawn 48 pt tall.
     private func chip(_ text: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(text)
@@ -446,10 +457,11 @@ struct ScooterAccountRow: View {
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 14).padding(.vertical, 6)
-                .frame(minWidth: 48, minHeight: 36)
+                // MoreScreen :1057: the pill itself is 48 dp tall (pill.setMinHeight(48)), so the drawn capsule is the
+                // touch target (D16).
+                .frame(minWidth: 48, minHeight: ScooterAccountRow.pillHeight)
                 .background(Capsule().fill(VoltPalette.raised))
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
+                .contentShape(Capsule())
         }
         .buttonStyle(.voltPill)
     }
@@ -638,8 +650,6 @@ private struct HeldNotice: View {
                 .accessibilityIdentifier("scooters-held")
             Button(TextCatalog.string("more_scooters_unreadable_set_aside"), action: setAside)
                 .buttonStyle(VoltSecondaryButtonStyle())
-                .overlay(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
-                    .strokeBorder(VoltPalette.outline, lineWidth: 1))
                 .accessibilityIdentifier("scooters-set-aside")
                 .padding(.bottom, 18 - VoltMetrics.cardGap)
         }

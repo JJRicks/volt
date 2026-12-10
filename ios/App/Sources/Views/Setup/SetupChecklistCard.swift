@@ -70,11 +70,11 @@ struct SetupChecklistCard: View {
                 }
                 // VoiceOver hears what a tap does while it's drawn as off (#875 r1).
                 .accessibilityHint(refused ? L.allowBluetooth : "")
-                Divider().overlay(VoltPalette.outline)
+                VoltDivider()
                 SettingsChecklistRow(icon: "bluetooth", title: L.allowBluetooth, step: 2, done: SetupChecklist.bluetoothAllowed(hub.availability)) {
                     SetupChecklist.allowBluetooth(model)
                 }
-                Divider().overlay(VoltPalette.outline)
+                VoltDivider()
                 SettingsChecklistRow(icon: "scooter", title: TextCatalog.string("more_connect"), step: 3,
                                   done: model.connection?.phase == .ready, enabled: configured) {
                     guard configured, let active = model.activeScooter else {
@@ -82,7 +82,7 @@ struct SetupChecklistCard: View {
                     }
                     _ = model.connect(active.id)
                 }
-                Divider().overlay(VoltPalette.outline)
+                VoltDivider()
                 SettingsChecklistRow(icon: "info", title: TextCatalog.string("more_onboarding_guide"), step: nil, done: false) {
                     SetupSession.open(router: router, rerun: true)
                 }

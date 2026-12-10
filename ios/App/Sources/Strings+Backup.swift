@@ -14,8 +14,10 @@ extension L {
     static var importRestore: String { TextCatalog.string("main_import_restore") }
     static var importBackUpTitle: String { TextCatalog.string("main_import_back_up_title") }
     static var importRestoreTitle: String { TextCatalog.string("main_import_restore_title") }
-    static var importPauseBody: String { TextCatalog.string("main_import_pause_body") }
-    static var importRestoreBody: String { TextCatalog.string("main_import_restore_body") }
+    /// The confirmation's last line. Android's main_import_pause_body ("Volt pauses until you reopen it.") follows its
+    /// process ending; the iPhone's Volt pauses while the page is open and picks up when it closes (AppSession), D11.
+    static var importPauseBody: String { TextCatalog.string("ios_import_pause_body") }
+    static var importRestoreBody: String { TextCatalog.string("ios_import_restore_body") }
     static var confirmContinue: String { TextCatalog.string("main_confirm_continue") }
 
     static var backupBackUpTitle: String { TextCatalog.string("backup_back_up_title") }

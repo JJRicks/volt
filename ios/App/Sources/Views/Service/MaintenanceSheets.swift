@@ -140,10 +140,10 @@ private struct MaintenanceDetail: View {
                 .padding(.bottom, 6)
                 SettingsGroup {
                     fact(L.maintenanceDetailInterval, MaintenanceView.interval(r, units))
-                    Divider()
+                    SettingsDivider()
                     fact(L.maintenanceDetailFrom, MaintenanceDates.text(r.baseWall))
                     let due: String = dueText(s, r, status)
-                    if !due.isEmpty { Divider(); fact(L.maintenanceDetailDue, due) }
+                    if !due.isEmpty { SettingsDivider(); fact(L.maintenanceDetailDue, due) }
                 }
                 if r.byDistance, s.distance.stale(now) {
                     MaintenanceNote(text: L.maintenanceStale(MaintenanceDates.text(s.distance.lastWall)))
@@ -153,19 +153,17 @@ private struct MaintenanceDetail: View {
                 SettingsGroup {
                     let lines: [MaintenanceView.Line] = MaintenanceView.history(r).filter { !MaintenanceView.eventName($0.type).isEmpty }
                     ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                        if index > 0 { Divider() }
+                        if index > 0 { SettingsDivider() }
                         let value: String = line.kmSincePreviousDone.isNaN ? ""
                             : L.maintenanceEventAfter(MaintenanceView.distance(line.kmSincePreviousDone, units))
                         fact(L.maintenancePair(MaintenanceView.eventName(line.type), MaintenanceDates.text(line.wall)), value)
                     }
                 }
+                // Ui.dangerButton (MaintenanceScreen.java:792, D18): outlined in red, never filled, 12 dp above.
                 Button(role: .destructive) { router.maintenanceSheet = .delete(id) } label: {
                     Text(L.maintenanceDelete)
-                        .font(VoltType.button.font)
-                        .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
                 }
-                .buttonStyle(.bordered)
-                .tint(VoltPalette.accent)
+                .buttonStyle(VoltDangerButtonStyle())
                 .padding(.top, 12)
                 .accessibilityIdentifier("maintenance_delete")
             }

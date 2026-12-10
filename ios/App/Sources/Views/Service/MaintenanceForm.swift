@@ -242,26 +242,36 @@ struct MaintenanceChips: View {
     let selected: String
     let pick: (String) -> Void
 
+    /// Ui.chip (Ui.java:313-329, D6): 12.5 sp, regular (semibold when chosen), at least 36 × 48 dp, 14 × 6 dp inside.
+    static let font = VoltTypeSpec(.regular, 12.5, .footnote)
+    static let minHeight: CGFloat = 36, minWidth: CGFloat = 48, paddingH: CGFloat = 14, paddingV: CGFloat = 6
+    /// MaintenanceScreen.Flow: 6 dp between chips, 8 dp above the row and 2 dp below.
+    static let gap: CGFloat = 6, above: CGFloat = 8, below: CGFloat = 2
+
     var body: some View {
-        MaintenanceFlow(spacing: 6) {
+        MaintenanceFlow(spacing: Self.gap) {
             ForEach(items, id: \.0) { item in
                 let on: Bool = item.0 == selected
                 Button { pick(item.0) } label: {
+                    // Ui.styleChip: chosen, solid accent with white semibold words; else the raised fill and the text
+                    // colour; never an outline.
                     Text(item.1)
-                        .font(VoltType.button.font)
-                        .foregroundStyle(on ? VoltPalette.accentText : VoltPalette.text)
+                        .font(on ? Self.font.weight(.semibold).font : Self.font.font)
+                        .foregroundStyle(on ? Color.white : VoltPalette.text)
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .frame(minHeight: 40)
-                        .background(Capsule().fill(on ? VoltPalette.accent.opacity(0.14) : VoltPalette.surface))
-                        .overlay(Capsule().strokeBorder(on ? VoltPalette.accent.opacity(0.6) : VoltPalette.outline, lineWidth: 1))
+                        .padding(.horizontal, Self.paddingH).padding(.vertical, Self.paddingV)
+                        .frame(minWidth: Self.minWidth, minHeight: Self.minHeight)
+                        .background(Capsule().fill(on ? VoltPalette.accent : VoltPalette.raised))
                 }
-                .buttonStyle(.voltPill)
+                // Ui.styleChip's ripple: the accent at 40/255 in the chip's capsule.
+                .buttonStyle(VoltPressStyle(tint: VoltPress.discTint, shape: .capsule))
                 .accessibilityAddTraits(on ? .isSelected : [])
                 .accessibilityIdentifier("maintenance_chip_" + item.0)
             }
         }
-        .padding(.top, 4)
+        .padding(.top, Self.above)
+        .padding(.bottom, Self.below)
     }
 }
 
