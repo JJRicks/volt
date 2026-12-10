@@ -39,8 +39,11 @@ public final class RidingVolumeKeysTest {
         twoButtons();
         tapDuringHoldKeepsTheVolume();
         burstNeverRaisesTheVolume();
+        burstKeepsItsFirstVolume();
+        volumeBackOnlyOnItsOutput();
         unwatchedReleasesDontCount();
         questionOnlyBelowSpeed();
+        fastMovingKeepsTheQuestionAway();
         rebuiltScreenLooksAgain();
         ladder();
         labelSlot();
@@ -289,12 +292,12 @@ public final class RidingVolumeKeysTest {
         offer.key(false, PRESS, UP, 0, 100, 100, 6);
         offer.key(false, RELEASE, DOWN, 0, 0, 150, 7);
         for (int r = 1; r <= 30 && !offer.pending(); r++) offer.key(false, PRESS, UP, r, 100, 500 + 50L * r, Math.min(15, 7 + r));
-        check(offer.pending() && offer.accepted() == 6, "the lower volume seen in the burst goes back");
+        check(offer.pending() && offer.accepted() == 7, "the burst's first press, at 7, is the volume that goes back");
     }
 
     /**
-     * A burst (presses overlapping, or one within BURST_GAP_MS of the last release: a mount bouncing on a bump) only
-     * ever lowers the volume to put back; a press after a pause starts afresh, so a level the rider chose sticks.
+     * A burst (presses overlapping, or one within BURST_GAP_MS of the last release: a mount bouncing on a bump) never
+     * replaces the volume to put back; a press after a pause starts afresh, so a level the rider chose sticks.
      */
     private static void burstNeverRaisesTheVolume() {
         long gap = RidingVolumeKeys.Offer.BURST_GAP_MS;
@@ -319,7 +322,8 @@ public final class RidingVolumeKeysTest {
         chosen.key(false, PRESS, UP, 0, last + gap, last + gap, 10);
         for (int r = 1; r <= 40 && !chosen.pending(); r++) chosen.key(false, PRESS, UP, r, last + gap, last + gap + 400 + 50L * r, Math.min(15, 10 + r));
         check(chosen.pending() && chosen.accepted() == 10, "a press 0.5 s after the last release starts afresh: 10 goes back");
-        // During a burst a lower volume replaces it, a higher never does; an unknown one (-1) never does either.
+        // During a burst nothing replaces it: not a higher level, not a lower one (round 1 kept the lowest: council round
+        // 2, F05), not an unknown one (-1).
         RidingVolumeKeys.Offer lows = new RidingVolumeKeys.Offer();
         lows.key(false, PRESS, UP, 0, 0, 0, 8);
         lows.key(false, PRESS, DOWN, 0, 100, 100, 12);
@@ -328,7 +332,109 @@ public final class RidingVolumeKeysTest {
         lows.key(false, RELEASE, DOWN, 0, 200, 250, 10);
         lows.key(false, PRESS, DOWN, 0, 300, 300, 3);
         lows.key(false, RELEASE, DOWN, 0, 300, 350, 2);
-        check(lows.check(1_500) && lows.accepted() == 3, "the lowest seen in the burst, 3, goes back");
+        check(lows.check(1_500) && lows.accepted() == 8, "the burst's first press, at 8, goes back, not the 3 a later press saw");
+    }
+
+    /**
+     * Council round 2, F05: the volume Ignore puts back is the one at the burst's FIRST press, whichever way the mount
+     * holds. Round 1 kept the lowest seen, so a mount holding volume DOWN (each later press at a level it already
+     * lowered) left the music near-muted after Ignore. Each case below failed under round 1's rule except the up-hold.
+     * Repeats come every 50 ms after 400 ms, each moving the volume one step, as Android's do.
+     */
+    private static void burstKeepsItsFirstVolume() {
+        long gap = RidingVolumeKeys.Offer.BURST_GAP_MS;
+        for (boolean repeats : new boolean[]{true, false}) {
+            String how = " (repeats " + repeats + ")";
+            // An up-hold from 5, the rider taps down at the loud level: 5.
+            RidingVolumeKeys.Offer up = new RidingVolumeKeys.Offer();
+            up.key(false, PRESS, UP, 0, 0, 0, 5);
+            if (repeats) for (int r = 1; r <= 6; r++) up.key(false, PRESS, UP, r, 0, 400 + 50L * (r - 1), 5 + r);
+            up.key(false, PRESS, DOWN, 0, 700, 700, 11);
+            up.key(false, RELEASE, DOWN, 0, 700, 780, 10);
+            check(up.check(1_500) && up.accepted() == 5, "an up-hold from 5 with a down tap puts back 5" + how);
+
+            // A down-hold from 10, the rider taps up at the near-muted level: 10, not 3 or 4.
+            RidingVolumeKeys.Offer down = new RidingVolumeKeys.Offer();
+            down.key(false, PRESS, DOWN, 0, 0, 0, 10);
+            if (repeats) for (int r = 1; r <= 6; r++) down.key(false, PRESS, DOWN, r, 0, 400 + 50L * (r - 1), 10 - r);
+            down.key(false, PRESS, UP, 0, 700, 700, 3);
+            down.key(false, RELEASE, UP, 0, 700, 780, 4);
+            if (repeats) for (int r = 7; r <= 40 && !down.pending(); r++) down.key(false, PRESS, DOWN, r, 0, 800 + 50L * r, Math.max(0, 4 - r));
+            else check(down.check(1_500), "the down press, still down 1.5 s on, is a hold" + how);
+            check(down.pending() && down.accepted() == 10, "a down-hold from 10 with an up tap puts back 10" + how);
+
+            // A down-hold that bounces: 1.2 s down from 10 to 3, let go under 0.5 s, pressed again at 3 and held: 10.
+            RidingVolumeKeys.Offer bounce = new RidingVolumeKeys.Offer();
+            bounce.key(false, PRESS, DOWN, 0, 0, 0, 10);
+            if (repeats) for (int r = 1; r <= 16; r++) bounce.key(false, PRESS, DOWN, r, 0, 400 + 50L * (r - 1), Math.max(3, 10 - r));
+            bounce.key(false, RELEASE, DOWN, 0, 0, 1_200, 3);
+            check(!bounce.pending(), "fixture: 1.2 s is no hold" + how);
+            long again = 1_200 + gap - 1;
+            bounce.key(false, PRESS, DOWN, 0, again, again, 3);
+            if (repeats) for (int r = 1; r <= 40 && !bounce.pending(); r++) bounce.key(false, PRESS, DOWN, r, again, again + 400 + 50L * r, Math.max(0, 3 - r));
+            else check(bounce.check(again + 1_500), "the second press, held, is a hold" + how);
+            check(bounce.pending() && bounce.accepted() == 10, "a down-hold that bounces puts back 10, not the 3 the second press saw" + how);
+
+            // An up-hold from 5 to 8, then the rider HOLDS down (Android repeats the newest key: down, lowering it to 3)
+            // while the mount still holds up: 5, from before the up hold, not 8 and not 3. And the mirror: a down-hold
+            // from 10 that the rider fights by holding up.
+            for (boolean mountUp : new boolean[]{true, false}) {
+                int mount = mountUp ? UP : DOWN, rider = mountUp ? DOWN : UP, start = mountUp ? 5 : 10, step = mountUp ? 1 : -1;
+                RidingVolumeKeys.Offer fight = new RidingVolumeKeys.Offer();
+                fight.key(false, PRESS, mount, 0, 0, 0, start);
+                if (repeats) for (int r = 1; r <= 3; r++) fight.key(false, PRESS, mount, r, 0, 400 + 50L * (r - 1), start + step * r);
+                int level = start + step * 3;
+                fight.key(false, PRESS, rider, 0, 700, 700, level);
+                if (repeats) for (int r = 1; r <= 5; r++) fight.key(false, PRESS, rider, r, 700, 1_100 + 50L * (r - 1), level -= step);
+                check(!fight.pending(), "fixture: not owed before 1.5 s" + how);
+                if (mountUp) check(level == 3 || !repeats, "fixture: the rider's held down reached 3: " + level);
+                check(fight.check(1_500), "the mount's press, still down 1.5 s on, is a hold" + how);
+                check(fight.accepted() == start, (mountUp ? "an up-hold the rider fights by holding down" : "a down-hold the rider fights by holding up")
+                        + " puts back " + start + how);
+            }
+        }
+    }
+
+    /**
+     * Council round 2, F03: Android keeps a volume per output, so Ignore puts the saved volume back only on the output
+     * it was read on (RidingVolumeKeys.Route; RidingVolumeSlider reads AudioManager's). A Bluetooth headset that
+     * connects while the question waits keeps its own level, and so does the speaker after the headset goes.
+     */
+    private static void volumeBackOnlyOnItsOutput() {
+        final int speaker = 2, headset = 8;
+        int[] output = {speaker};
+        RidingVolumeKeys.Route route = () -> output[0];
+        // The same output: put back.
+        RidingVolumeKeys.Offer same = new RidingVolumeKeys.Offer();
+        same.key(false, PRESS, UP, 0, 0, 0, 8, route.device());
+        check(same.check(1_500) && same.accepted(route.device()) == 8, "the speaker's 8 goes back on the speaker");
+        // A headset connects while the question waits: the volume is left alone, and the answer still counts.
+        RidingVolumeKeys.Offer moved = new RidingVolumeKeys.Offer();
+        moved.key(false, PRESS, UP, 0, 0, 0, 8, route.device());
+        check(moved.check(1_500), "fixture: owed");
+        output[0] = headset;
+        check(moved.accepted(route.device()) == -1, "a headset that connected meanwhile is left at its own level");
+        check(moved.state() == RidingVolumeKeys.Offer.State.ACCEPTED, "the setting is still the rider's answer");
+        // The headset was on at the press and went before the answer: the speaker keeps its level too.
+        RidingVolumeKeys.Offer gone = new RidingVolumeKeys.Offer();
+        gone.key(false, PRESS, DOWN, 0, 0, 0, 3, route.device());
+        output[0] = speaker;
+        check(gone.check(1_500) && gone.accepted(route.device()) == -1, "the headset's level never goes onto the speaker");
+        // The output read at the burst's first press is the one: a later press in the burst on another output changes
+        // neither the volume nor its output.
+        RidingVolumeKeys.Offer burst = new RidingVolumeKeys.Offer();
+        burst.key(false, PRESS, UP, 0, 0, 0, 6, route.device());
+        output[0] = headset;
+        burst.key(false, PRESS, DOWN, 0, 300, 300, 2, route.device());
+        burst.key(false, RELEASE, DOWN, 0, 300, 350, 1, route.device());
+        output[0] = speaker;
+        check(burst.check(1_500) && burst.accepted(route.device()) == 6, "the first press's output and volume stay");
+        // A phone that names no output (-1 both times): the volume goes back, as before.
+        RidingVolumeKeys.Offer unknown = new RidingVolumeKeys.Offer();
+        unknown.key(false, PRESS, UP, 0, 0, 0, 7, -1);
+        check(unknown.check(1_500) && unknown.accepted(-1) == 7, "no output known either time: it goes back");
+        // Not owed: nothing to put back, whatever the output.
+        check(new RidingVolumeKeys.Offer().accepted(speaker) == -1, "nothing owed: -1");
     }
 
     /** A release only counts toward a hold when it ends a press being watched. */
@@ -394,6 +500,30 @@ public final class RidingVolumeKeysTest {
         watching.closedBySpeed();
         watching.key(false, PRESS, UP, 0, 0, 0, 5);
         check(watching.check(1_500) && watching.shows(true, null, false), "a close before it was owed changes nothing");
+    }
+
+    /**
+     * Council round 2, F02: the question's speed check takes the same fast moving evidence the stopped gate does
+     * (RidingValues.gateKmh with ble.fastMovingKmh()/fastMovingMs(), RidingScreen.gateKmh). With Faster live readings,
+     * the last push still at 0 and an unaccepted fast reply at 7 km/h, the rider is moving: the hold's look and a
+     * refresh never open the question, and an open one closes. Round 1 passed null, -1 for that evidence and read 0.
+     */
+    private static void fastMovingKeepsTheQuestionAway() {
+        long now = 50_000;
+        Double moving = RidingValues.gateKmh(0.0, null, -1, 7.0, now - 300, now);
+        check(moving != null && moving == 7.0, "the push at 0 and a fresh fast reply at 7: 7 km/h");
+        Double round1 = RidingValues.gateKmh(0.0, null, -1, null, -1, now);
+        check(round1 != null && round1 == 0.0, "fixture: without the moving evidence it read 0");
+        RidingVolumeKeys.Offer offer = new RidingVolumeKeys.Offer();
+        offer.key(false, PRESS, UP, 0, 0, 0, 5);
+        check(offer.check(1_500), "fixture: owed");
+        // The stopped gate may still say stopped (its 2 s hold while pulling away); the live speed says moving.
+        check(!offer.shows(true, moving, false), "the hold's look or a refresh at 7 km/h: no question");
+        check(offer.shows(true, round1, false), "fixture: round 1's reading would have opened it");
+        check(RidingVolumeKeys.closes(null, moving) && RidingVolumeKeys.closes(0.0, moving), "an open question closes at 7 km/h");
+        // The fast reply goes stale (1.5 s): only the push counts again.
+        Double stale = RidingValues.gateKmh(0.0, null, -1, 7.0, now - 1_501, now);
+        check(stale != null && stale == 0.0 && offer.shows(true, stale, true), "a stale fast reply no longer counts");
     }
 
     /**
@@ -488,27 +618,41 @@ public final class RidingVolumeKeysTest {
         check(RidingVolumeKeys.track(286, icon, fixed, gap) == 120, "a 286 dp row: the sun and a 120 dp track");
     }
 
+    /** The width riding mode's frame gives its rows (dp): the window less the root's cutout and bar insets and the padding. */
+    private static int content(int windowDp, int insetsDp, int paddingDp) { return windowDp - insetsDp - paddingDp; }
+
     /**
      * Beside brightness only with both sliders and room for both tracks at 120 dp (the label at its icon); otherwise
      * rows (or none). Council round 1, F03: at exactly 600 dp the halves would leave about 102 dp each, so they stack.
+     * Council round 2, F01: the width is the one the frame really gives (RidingSlider.Pair measures it), so a display
+     * cutout's inset counts: round 1 judged screenWidthDp less the padding, and a 644 dp window with a 24 dp cutout got
+     * side-by-side tracks of about 108 dp.
      */
     private static void placement() {
         int pad = 2 * (16 + 4), sidePad = 2 * (20 + 4);
         check(RidingVolumeKeys.BESIDE_GAP_DP == 24, "24 dp between the two rows");
-        check(RidingVolumeKeys.beside(790, sidePad, true, true), "the unfolded Fold, both: beside");
-        check(!RidingVolumeKeys.beside(600, pad, true, true) && !RidingVolumeKeys.beside(600, sidePad, true, true), "600 dp, both: stacked");
-        check(!RidingVolumeKeys.beside(411, pad, true, true) && !RidingVolumeKeys.beside(344, pad, true, true), "phones, both: stacked");
-        check(!RidingVolumeKeys.beside(790, sidePad, true, false) && !RidingVolumeKeys.beside(790, sidePad, false, true)
-                && !RidingVolumeKeys.beside(790, sidePad, false, false), "one or none: no shared row");
+        check(RidingVolumeKeys.beside(content(790, 0, sidePad), true, true), "the unfolded Fold, both: beside");
+        check(!RidingVolumeKeys.beside(content(600, 0, pad), true, true) && !RidingVolumeKeys.beside(content(600, 0, sidePad), true, true), "600 dp, both: stacked");
+        check(!RidingVolumeKeys.beside(content(411, 0, pad), true, true) && !RidingVolumeKeys.beside(content(344, 0, pad), true, true), "phones, both: stacked");
+        check(!RidingVolumeKeys.beside(content(790, 0, sidePad), true, false) && !RidingVolumeKeys.beside(content(790, 0, sidePad), false, true)
+                && !RidingVolumeKeys.beside(content(790, 0, sidePad), false, false), "one or none: no shared row");
+        // F01: 644 dp with no cutout has room; a 24 dp cutout (or bars) takes it away, and each track would be ~108 dp.
+        check(RidingVolumeKeys.beside(content(644, 0, pad), true, true) && RidingVolumeKeys.beside(content(644, 0, sidePad), true, true),
+                "644 dp, no insets: beside");
+        check(!RidingVolumeKeys.beside(content(644, 24, pad), true, true) && !RidingVolumeKeys.beside(content(644, 24, sidePad), true, true),
+                "644 dp with a 24 dp cutout: stacked");
+        int squeezed = RidingVolumeKeys.track((content(644, 24, pad) - RidingVolumeKeys.BESIDE_GAP_DP) / 2, RidingVolumeKeys.ICON_DP,
+                RidingVolumeKeys.BUTTONS_DP, RidingVolumeKeys.LABEL_GAP_DP);
+        check(squeezed < RidingVolumeKeys.MIN_TRACK_DP, "fixture: beside there, each track would be " + squeezed + " dp");
         // The first width with room: each half 286 dp (the icon, its gap, the buttons and a 120 dp track).
         int need = 2 * (RidingVolumeKeys.ICON_DP + RidingVolumeKeys.LABEL_GAP_DP + RidingVolumeKeys.BUTTONS_DP + RidingVolumeKeys.MIN_TRACK_DP)
                 + RidingVolumeKeys.BESIDE_GAP_DP;
         check(need == 596, "two 286 dp halves and the gap: " + need);
-        check(RidingVolumeKeys.beside(need + pad, pad, true, true) && !RidingVolumeKeys.beside(need + pad - 1, pad, true, true),
-                "beside from " + (need + pad) + " dp, stacked below");
+        check(RidingVolumeKeys.beside(need, true, true) && !RidingVolumeKeys.beside(need - 1, true, true),
+                "beside from " + need + " dp of content, stacked below");
         for (int w = 300; w <= 1400; w++) {
-            for (int p : new int[]{pad, sidePad}) {
-                if (!RidingVolumeKeys.beside(w, p, true, true)) continue;
+            for (int p : new int[]{pad, sidePad, pad + 24, sidePad + 48}) {
+                if (!RidingVolumeKeys.beside(w - p, true, true)) continue;
                 int half = (w - p - RidingVolumeKeys.BESIDE_GAP_DP) / 2;
                 check(RidingVolumeKeys.track(half, RidingVolumeKeys.ICON_DP, RidingVolumeKeys.BUTTONS_DP, RidingVolumeKeys.LABEL_GAP_DP)
                         >= RidingVolumeKeys.MIN_TRACK_DP, "beside at " + w + " dp keeps both tracks at 120 dp");
@@ -598,13 +742,24 @@ public final class RidingVolumeKeysTest {
         check(count(screen, "session.volumeOffer.shows(") == 1 && count(screen, "offerVolume(") == 4,
                 "offerVolume is the one way the question opens (its definition and three callers)");
         int gate = screen.indexOf("private Double liveGateKmh(long now) {");
-        check(gate > 0 && screen.indexOf("RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now)", gate) > gate
-                && !screen.substring(gate, screen.indexOf("\n    }", gate)).contains("takeSpeedPeak"), "the live speed takes no peak");
+        String gateBody = gate < 0 ? "" : screen.substring(gate, screen.indexOf("\n    }", gate));
+        check(gate > 0 && !gateBody.contains("takeSpeedPeak"), "the live speed takes no peak");
+        // F02: the stopped gate's own speed, fast moving evidence included (not round 1's null, -1).
+        check(gateBody.contains("return ble == null || !ble.connected() ? null : gateKmh(ble, now);") && !gateBody.contains("null, -1")
+                && screen.contains("ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), ble.fastMovingKmh(), ble.fastMovingMs(), now);"),
+                "the question's speed takes the fast moving evidence controlsShown takes");
         check(screen.contains("if (RidingVolumeKeys.closes(liveKmh(), liveGateKmh(now))) { session.volumeOffer.closedBySpeed(); dismissVolumeOffer(); }"),
                 "riding off closes it, still owed, and it waits for a real stop");
         check(screen.contains("shown.setOnCancelListener(d -> { if (volumeSheet == shown) volumeOfferNotNow(); });"), "Back or a tap outside is Not now");
         check(screen.contains("preferences.edit().putString(RidingVolumeKeys.KEY, RidingVolumeKeys.IGNORED).apply();")
                 && screen.contains("if (before >= 0) volume.set(before);"), "Ignore saves the setting and puts the volume back");
+        // F03: the output goes with the volume, and Ignore asks the output now.
+        check(screen.contains("event.getDownTime(), event.getEventTime(), volume.level(), volume.device());")
+                && screen.contains("int before = session.volumeOffer.accepted(volume.device());") && !screen.contains("volumeOffer.accepted()"),
+                "the press saves the output with the volume, and Ignore puts it back only on that output");
+        check(slider.contains("final class RidingVolumeSlider implements RidingVolumeKeys.Route {")
+                && slider.contains("audio.getAudioDevicesForAttributes(") && slider.contains("audio.isBluetoothA2dpOn()"),
+                "the slider reads AudioManager's media output (Android 13+, and before)");
         check(session.contains("final RidingVolumeKeys.Offer volumeOffer = new RidingVolumeKeys.Offer();"), "the offer lives in the session");
         check(more.contains("selector(T.ridingVolumeKeys(), RidingVolumeKeys.KEY, new String[]{T.ridingVolumeKeysNormal(), T.ridingVolumeKeysIgnored()},")
                 && more.contains("new String[]{RidingVolumeKeys.NORMAL, RidingVolumeKeys.IGNORED}, RidingVolumeKeys.NORMAL, null);"),
@@ -633,6 +788,15 @@ public final class RidingVolumeKeysTest {
                 && count(slider, "minusSize.setMarginStart(ui.dp(RidingVolumeKeys.LABEL_GAP_DP));") == 1, "the same gap before both − buttons");
         check(parts.contains("getChildAt(0).getLayoutParams().width = slot.applyAsInt(MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight());"),
                 "the shared row sizes its slot from its own width each time it's measured");
+        // F01: the two rows' places are decided from the width the frame really gives them, each time they're measured.
+        check(screen.contains("frame.addView(new RidingSlider.Pair(host.activity(), ui, volume.view(), display.controls()), new LinearLayout.LayoutParams(-1, -2));")
+                && !screen.contains("RidingVolumeKeys.beside("), "riding mode leaves the rows' places to RidingSlider.Pair");
+        int pair = parts.indexOf("static final class Pair extends LinearLayout {");
+        String pairBody = pair < 0 ? "" : parts.substring(pair, parts.indexOf("\n    }\n", pair));
+        check(pairBody.contains("int contentDp = (int) ((MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight()) / getResources().getDisplayMetrics().density);")
+                && pairBody.contains("RidingVolumeKeys.beside(contentDp, volume.getVisibility() != View.GONE, brightness.getVisibility() != View.GONE)")
+                && pairBody.indexOf("RidingVolumeKeys.beside(") < pairBody.indexOf("super.onMeasure(widthSpec, heightSpec);")
+                && !pairBody.contains("screenWidthDp"), "Pair judges its measured width, not the window's");
         check(slider.contains("row.slot(this::labelSlot);") && screen.contains("display.labelSlot(volume::labelSlot);"),
                 "both rows take the volume slider's slot rule");
         check(slider.contains("return RidingVolumeKeys.slot(shown, rowPx, fullPx, shortPx, ui.dp(RidingVolumeKeys.ICON_DP)"),

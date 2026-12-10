@@ -226,6 +226,22 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
         check(label + ": Not now closed it; the next hold raised media " + afterNotNow + " → " + volume() + " and wasn't asked about again");
 
+        // Council round 2, F05: a mount holding volume DOWN that bounces on a bump (let go for under 0.5 s, then held
+        // again): Ignore puts back the volume from before the first press, not the near-muted level the second one saw.
+        closeRiding(); openRiding();
+        volume(10);
+        int[] bounced = hold(KeyEvent.KEYCODE_VOLUME_DOWN, 1200, 100);
+        int[] heldDown = hold(KeyEvent.KEYCODE_VOLUME_DOWN, 2000);
+        await(() -> offerShowing(), "A bouncing down hold did not bring the question", 5000);
+        require(bounced[2] < 10, "The first down press should have lowered the volume: " + bounced[2]);
+        clickOffer(IGNORE);
+        await(() -> "ignored".equals(settings().getString(KEY, null)), "Ignore did not save the setting", 3000);
+        await(() -> shown("riding_volume_slider"), "The slider did not show after Ignore", 8000);
+        await(() -> volume() == 10, "Ignore did not put the volume back to 10 (before the bouncing down hold): " + volume(), 3000);
+        check(label + ": a down hold that bounced lowered media 10 → " + bounced[2] + " → " + heldDown[2] + "; Ignore put back 10");
+        await(() -> !panelShown(), "Android's volume panel did not go away", 10000);
+        setting("normal");
+
         // Council round 1, F06: the question showing at a stop closes when the rider rides off, never comes back while
         // moving (the stopped gate's 2 s hold included), and shows again at the next real stop.
         closeRiding(); openRiding();
@@ -503,7 +519,10 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
      * A held button as Android sends it: down, repeats from 400 ms every 50 ms, release at ms. Returns the media volume
      * before, 1.6 s in (just after a hold is taken for a mount at 1.5 s), and after the release.
      */
-    private int[] hold(int code, long ms) {
+    private int[] hold(int code, long ms) { return hold(code, ms, 300); }
+
+    /** As above, waiting settleMs after the release (a short one lets the next press continue the burst: 0.5 s). */
+    private int[] hold(int code, long ms, long settleMs) {
         int[] out = new int[3];
         out[0] = volume();
         out[1] = out[0];
@@ -521,7 +540,7 @@ public final class RidingVolumeKeysValidation extends ValidationPart {
         long wait = down + ms - SystemClock.uptimeMillis();
         if (wait > 0) SystemClock.sleep(wait);
         inject(new KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD));
-        SystemClock.sleep(300);
+        SystemClock.sleep(settleMs);
         out[2] = volume();
         return out;
     }

@@ -341,20 +341,10 @@ final class RidingScreen implements AppScreen {
         volume = new RidingVolumeSlider(host.activity(), ui, labelSp(LABEL_SP), volumeIgnored());
         // Brightness's sun takes a label slot as wide as the volume row's, so the two tracks line up.
         display.labelSlot(volume::labelSlot);
-        // Ignored volume buttons bring the volume slider: beside brightness's on a window wide enough for both tracks,
-        // else in its own row above.
-        int paddingDp = 2 * ((side ? 20 : 16) + Math.round(RidingBurnIn.AMPLITUDE_DP));
-        if (RidingVolumeKeys.beside(configuration.screenWidthDp, paddingDp, volume.shown(), display.controls().getVisibility() == View.VISIBLE)) {
-            LinearLayout sliders = row();
-            sliders.addView(volume.view(), new LinearLayout.LayoutParams(0, -1, 1));
-            LinearLayout.LayoutParams brightnessSize = new LinearLayout.LayoutParams(0, -1, 1);
-            brightnessSize.setMarginStart(ui.dp(24));
-            sliders.addView(display.controls(), brightnessSize);
-            frame.addView(sliders, RidingDisplay.slot(ui));
-        } else {
-            frame.addView(volume.view(), RidingDisplay.slot(ui));
-            frame.addView(display.controls(), RidingDisplay.slot(ui));
-        }
+        // Ignored volume buttons bring the volume slider: beside brightness's when the width the frame really gives (the
+        // root's cutout and system-bar insets and riding mode's padding taken off) has room for both tracks, else in its
+        // own row above. RidingSlider.Pair decides each time it's measured (council round 2, F01).
+        frame.addView(new RidingSlider.Pair(host.activity(), ui, volume.view(), display.controls()), new LinearLayout.LayoutParams(-1, -2));
         night = new RidingNight(host, ui, session, view, display);
         top.addView(night.button(), RidingNight.slot(ui));
         // The big watt number sits on the bar's zero line, so the eye always finds it in the same place.
@@ -903,12 +893,13 @@ final class RidingScreen implements AppScreen {
         return ble != null && RidingFrames.still(ble.stationary(), gateKmh(ble, now));
     }
     /**
-     * The live speed, as the tune menu's reopening reads it (restorePlace): the newest fresh push, or a fresh faster speed
-     * above it; null disconnected or with no fresh reading. Unlike liveKmh it takes no peak.
+     * The live speed the volume question judges: the newest fresh push, or a fresh faster speed above it, with the same
+     * fast moving evidence the stopped gate (controlsShown) takes (council round 2, F02: an unaccepted fast reply of 7
+     * km/h over a push still at 0 is moving); null disconnected or with no fresh reading. Unlike liveKmh it takes no peak.
      */
     private Double liveGateKmh(long now) {
         BleController ble = service == null ? null : service.ble;
-        return ble == null || !ble.connected() ? null : RidingValues.gateKmh(ble.telemetry.liveSpeedKmh(now), ble.fastSpeedKmh(), ble.fastSpeedMs(), null, -1, now);
+        return ble == null || !ble.connected() ? null : gateKmh(ble, now);
     }
     /** The speed the stillness gates judge: the push's, or a fresh faster speed above it (RidingValues.gateKmh). */
     private static Double gateKmh(BleController ble, long now) {
@@ -2378,7 +2369,7 @@ final class RidingScreen implements AppScreen {
         boolean ignored = volumeIgnored();
         boolean before = session.volumeOffer.pending();
         boolean keep = session.volumeOffer.key(ignored, event.getAction(), event.getKeyCode(), event.getRepeatCount(),
-                event.getDownTime(), event.getEventTime(), volume.level());
+                event.getDownTime(), event.getEventTime(), volume.level(), volume.device());
         armVolumeHold();
         if (!before && session.volumeOffer.pending()) offerVolume(controlsShown(SystemClock.elapsedRealtime()));
         return keep;
@@ -2444,7 +2435,8 @@ final class RidingScreen implements AppScreen {
     /** Ignore volume buttons: saved for every ride, the volume put back as it was before the held press, the slider shown. */
     private void volumeOfferIgnore() {
         if (closed || !session.volumeOffer.pending()) return;
-        int before = session.volumeOffer.accepted();
+        // Only on the media output it was read on: a headset that connected meanwhile keeps its own level (F03).
+        int before = session.volumeOffer.accepted(volume.device());
         preferences.edit().putString(RidingVolumeKeys.KEY, RidingVolumeKeys.IGNORED).apply();
         if (before >= 0) volume.set(before);
         dismissVolumeOffer();

@@ -46,6 +46,42 @@ final class RidingSlider {
         }
     }
 
+    /**
+     * The volume row and the brightness row (either may be gone): beside each other when the width riding mode's frame
+     * really gives them has room for both tracks (RidingVolumeKeys.beside), else stacked, the volume row above. It
+     * decides each time it's measured, so the root's display-cutout and system-bar insets count, whenever they arrive
+     * (council round 2, F01), and so does brightness's row coming or going.
+     */
+    static final class Pair extends LinearLayout {
+        private final Ui ui;
+        private final View volume, brightness;
+        Pair(Context context, Ui ui, View volume, View brightness) {
+            super(context);
+            this.ui = ui;
+            this.volume = volume;
+            this.brightness = brightness;
+            setOrientation(LinearLayout.VERTICAL);
+            addView(volume, RidingDisplay.slot(ui));
+            addView(brightness, RidingDisplay.slot(ui));
+        }
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
+                int contentDp = (int) ((MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight()) / getResources().getDisplayMetrics().density);
+                boolean beside = RidingVolumeKeys.beside(contentDp, volume.getVisibility() != View.GONE, brightness.getVisibility() != View.GONE);
+                setOrientation(beside ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+                // Beside: two equal halves, BESIDE_GAP_DP apart; stacked: each the full width. Always 56 dp tall, 8 dp below
+                // what's above (RidingDisplay.slot).
+                for (View row : new View[]{volume, brightness}) {
+                    LinearLayout.LayoutParams size = (LinearLayout.LayoutParams) row.getLayoutParams();
+                    size.width = beside ? 0 : -1;
+                    size.weight = beside ? 1 : 0;
+                    size.setMarginStart(beside && row == brightness ? ui.dp(RidingVolumeKeys.BESIDE_GAP_DP) : 0);
+                }
+            }
+            super.onMeasure(widthSpec, heightSpec);
+        }
+    }
+
     /** A bold − or +. */
     static final class Sign extends View {
         private final boolean plus;

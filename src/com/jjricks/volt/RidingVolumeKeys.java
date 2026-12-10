@@ -45,15 +45,16 @@ final class RidingVolumeKeys {
     static final int BESIDE_GAP_DP = 24;
 
     /**
-     * Where the volume row goes: beside the brightness row when both show and the window is wide enough that each half
-     * keeps a track of MIN_TRACK_DP with its label at the narrowest rung (the icon); otherwise each in its own row, the
-     * volume row above, so brightness keeps the bottom edge. windowDp is the window's width, paddingDp riding mode's
-     * padding on both sides together (its drift included). At 600 dp, riding mode's wide rule, two halves would leave
-     * each track about 100 dp (council round 1, F03), so they stack until the halves have room.
+     * Where the volume row goes: beside the brightness row when both show and the width riding mode's frame really gives
+     * its rows is wide enough that each half keeps a track of MIN_TRACK_DP with its label at the narrowest rung (the
+     * icon); otherwise each in its own row, the volume row above, so brightness keeps the bottom edge. contentDp is that
+     * width as measured: the window less the root's display-cutout and system-bar insets and riding mode's padding (its
+     * drift included). At 600 dp, riding mode's wide rule, two halves would leave each track about 100 dp (council round
+     * 1, F03), so they stack until the halves have room; a cutout's inset counts too (council round 2, F01).
      */
-    static boolean beside(int windowDp, int paddingDp, boolean volumeShown, boolean brightnessShown) {
+    static boolean beside(int contentDp, boolean volumeShown, boolean brightnessShown) {
         if (!volumeShown || !brightnessShown) return false;
-        int halfDp = (windowDp - paddingDp - BESIDE_GAP_DP) / 2;
+        int halfDp = (contentDp - BESIDE_GAP_DP) / 2;
         return track(halfDp, ICON_DP, BUTTONS_DP, LABEL_GAP_DP) >= MIN_TRACK_DP;
     }
 
@@ -102,6 +103,13 @@ final class RidingVolumeKeys {
     static boolean atSpeed(Double kmh) { return kmh != null && kmh >= RidingFrames.MENU_CLOSE_KMH; }
 
     /**
+     * The media output now (council round 2, F03): Android keeps a volume per output, so a level saved on the speaker
+     * must never be put back on a headset that connected while the question waited. RidingVolumeSlider reads it from
+     * AudioManager; any int naming the output works (-1 when the phone gives none).
+     */
+    interface Route { int device(); }
+
+    /**
      * One riding session's hold watch and its one-time offer (kept in RidingSession, so a fold, a rotation or a theme
      * change keeps it; leaving riding mode starts the next session afresh).
      */
@@ -121,8 +129,13 @@ final class RidingVolumeKeys {
         private final boolean[] open = new boolean[2];
         /** When the last watched press was released (event ms), so a press right after it continues its burst. */
         private long releasedMs = Long.MIN_VALUE;
-        /** The volume before the burst that held: its first press's, lowered by any lower one seen during it, never raised. */
+        /**
+         * The volume before the burst that held: its first press's, never replaced within the burst (council round 2,
+         * F05). Every later press in a burst happens at a level the burst already moved, up or down.
+         */
         private int volumeBefore = -1;
+        /** The media output (Route) volumeBefore was read on. */
+        private int routeBefore = -1;
         /** The question closed at riding speed: it waits for a real stop (stationary at 0) before it shows again. */
         private boolean waitStop;
 
@@ -137,6 +150,11 @@ final class RidingVolumeKeys {
          * always passes.
          */
         boolean key(boolean ignored, int action, int keyCode, int repeat, long downMs, long eventMs, int volume) {
+            return key(ignored, action, keyCode, repeat, downMs, eventMs, volume, -1);
+        }
+
+        /** As above, with the media output (Route.device()) the volume was read on. */
+        boolean key(boolean ignored, int action, int keyCode, int repeat, long downMs, long eventMs, int volume, int route) {
             if (!volumeKey(keyCode)) return false;
             if (ignored) { open[0] = open[1] = false; return true; }
             // Owed, declined or accepted: no press is watched any more, so a mount letting go and pressing again while
@@ -146,12 +164,12 @@ final class RidingVolumeKeys {
             if (action == ACTION_DOWN) {
                 // A press not seen yet (or one already held when riding mode opened). A fresh first press, with no other
                 // press down and none just let go, starts a burst: the volume before it is the one to put back. A press
-                // during a burst (the rider tapping down while a mount holds up, a mount bouncing on a bump) or a late
-                // repeat only ever lowers it, so a later, louder level never replaces it.
+                // during a burst (the rider tapping or holding the other button while a mount holds one, a mount bouncing
+                // on a bump) or a late repeat never replaces it: its level is one the burst already moved, louder after an
+                // up hold, near-muted after a down hold.
                 if (downMs != this.downMs[i]) {
                     boolean fresh = repeat == 0 && !open[1 - i] && (releasedMs == Long.MIN_VALUE || downMs - releasedMs >= BURST_GAP_MS);
-                    if (fresh || volumeBefore < 0) volumeBefore = volume;
-                    else if (volume >= 0) volumeBefore = Math.min(volumeBefore, volume);
+                    if (fresh || volumeBefore < 0) { volumeBefore = volume; routeBefore = route; }
                     this.downMs[i] = downMs;
                 }
                 open[i] = true;
@@ -206,13 +224,17 @@ final class RidingVolumeKeys {
 
         /**
          * "Ignore volume buttons": the stream index to put back (the volume before the burst that held), or -1 when
-         * Volt never saw one. The setting itself is the caller's to save.
+         * Volt never saw one or the media output changed since it was read (routeNow: Route.device() now; council round
+         * 2, F03), so a headset that connected meanwhile keeps its own level. The setting itself is the caller's to save.
          */
-        int accepted() {
+        int accepted(int routeNow) {
             if (state != State.PENDING) return -1;
             state = State.ACCEPTED;
-            return volumeBefore;
+            return routeNow == routeBefore ? volumeBefore : -1;
         }
+
+        /** accepted(routeNow) for presses fed without an output (the 7-argument key): the same output. */
+        int accepted() { return accepted(-1); }
 
         private void held(long ms) {
             if (state == State.WATCHING && ms >= HOLD_MS) state = State.PENDING;

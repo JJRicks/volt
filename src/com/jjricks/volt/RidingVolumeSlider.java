@@ -27,7 +27,7 @@ import android.widget.TextView;
  * a label slot as wide as this one ({@link #labelSlot}), so the two tracks line up. Screen readers hear the − and + by
  * name and the track as "Media volume" with its percent.
  */
-final class RidingVolumeSlider {
+final class RidingVolumeSlider implements RidingVolumeKeys.Route {
     private final Activity activity;
     private final Ui ui;
     private final AudioManager audio;
@@ -132,6 +132,28 @@ final class RidingVolumeSlider {
     int level() {
         if (audio == null) return -1;
         try { return audio.getStreamVolume(AudioManager.STREAM_MUSIC); } catch (RuntimeException e) { return -1; }
+    }
+
+    /**
+     * The media output now (RidingVolumeKeys.Route; council round 2, F03): from Android 13 the devices media plays on
+     * (AudioManager.getAudioDevicesForAttributes), folded into one number; before that, Bluetooth audio, a wired headset or
+     * the phone itself. -1 when the phone gives none.
+     */
+    @Override public int device() {
+        if (audio == null) return -1;
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                java.util.List<android.media.AudioDeviceInfo> out = audio.getAudioDevicesForAttributes(new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA).build());
+                if (out.isEmpty()) return -1;
+                int route = 0;
+                for (android.media.AudioDeviceInfo device : out) route = route * 31 + device.getType();
+                return route;
+            }
+            if (audio.isBluetoothA2dpOn()) return android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP;
+            if (audio.isWiredHeadsetOn()) return android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET;
+            return android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+        } catch (RuntimeException e) { return -1; }
     }
 
     /** Sets the media volume, with no panel and no sound (flags 0); the phone may refuse, as Android's safe volume does. */
