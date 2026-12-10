@@ -98,6 +98,7 @@ final class PageHeaderTests: XCTestCase {
     private final class Frames { var header: CGRect = .zero; var probe: CGRect = .zero }
 
     func testTheTitleStaysFixedWhileThePageScrolls() throws {
+        try skipIfVoltIsInTheBackground()
         let frames = Frames()
         let page = VoltPage(title: "Settings") {
             Color.clear.frame(height: 10)
@@ -138,6 +139,7 @@ final class PageHeaderTests: XCTestCase {
     }
 
     func testARoutedPageHasNoNavigationBarAndKeepsTheEdgeSwipe() throws {
+        try skipIfVoltIsInTheBackground()
         let router = Router()
         router.path = [.settings, .units]
         let window = host(RoutedStack(router: router), width: 375) { navigationController(in: $0)?.viewControllers.count == 3 }
@@ -151,6 +153,15 @@ final class PageHeaderTests: XCTestCase {
     }
 
     // MARK: Hosting
+
+    /// In a full app suite, NotificationsTests' Allow test opens iOS's Settings and leaves Volt (the test host) in the
+    /// background for the rest of the run (#1049 fixes that). In the background SwiftUI pushes no page and gives the scroll
+    /// no content size, so these two hosted checks can't run there: they skip, saying why, rather than fail on the host's
+    /// state. Run alone or in targeted runs (Volt in front) they run in full.
+    private func skipIfVoltIsInTheBackground() throws {
+        try XCTSkipIf(UIApplication.shared.applicationState == .background,
+                      "Volt is in the background (an earlier test opened another app; #1049): pushed pages don't lay out there")
+    }
 
     /// A window in the test host's scene (a frame-only window never draws pushed pages: DataScrollResetTests).
     @discardableResult
