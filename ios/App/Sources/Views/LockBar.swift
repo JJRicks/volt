@@ -30,6 +30,11 @@ struct LockBarView: View {
     /// The warning buzz when a note appears under the bar (a refusal or a doubt). Riding mode's bar plays none: riding mode
     /// buzzes its own reject for every refused tap, so one refusal buzzes once (Android's single Haptics.reject).
     var refusalWarning = true
+    /// Riding mode's switch never names a state the scooter hasn't confirmed: while a change waits (held for a full stop, or
+    /// sent and not yet read back) it says Updating… in the confirmed state's colours, the knob on the asked side with its
+    /// spinner. Clean Home's keeps Android's look (the asked side's word). The lead's rule beats Android here: its riding
+    /// switch draws the waiting side's word (IOS-ANDROID-DIFFERENCES.md).
+    var waitSaysUpdating = false
     /// Android's knob: the bar's 58 dp less 5 dp each side (MainActivity.java:2410).
     @ScaledMetric(relativeTo: .title3) private var scaledKnob: CGFloat = VoltMetrics.lockBarHeight - 2 * VoltMetrics.lockKnobInset
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -94,7 +99,7 @@ struct LockBarView: View {
             ZStack(alignment: .leading) {
                 if compact {
                     HomeLockDrawing(bar: bar, geometry: geometry, position: position, size: proxy.size, dragging: dragPosition != nil,
-                                    resting: restingPosition, textScale: compactScale)
+                                    resting: restingPosition, textScale: compactScale, waitSaysUpdating: waitSaysUpdating)
                 } else {
                     Capsule().fill(trackFill)
                     Capsule().strokeBorder(bar.state == .unlocked && !bar.pending ? VoltPalette.accent.opacity(0.45) : VoltPalette.outline,
@@ -359,7 +364,7 @@ private struct LockActions: ViewModifier {
 /// accent gradient and outline), the thumb in LockThumbInk's colours with Android's padlock line glyph (a spinner while a
 /// change waits), the arrow 10 pt past the thumb pointing the way it slides, and the state word centred in its lane,
 /// fading as the thumb leaves its side.
-private struct HomeLockDrawing: View {
+struct HomeLockDrawing: View {
     let bar: ControlPanel.LockBar
     let geometry: LockSliderGeometry
     let position: Float
@@ -368,7 +373,22 @@ private struct HomeLockDrawing: View {
     let resting: Float
     /// Android's sp scale for the word (CleanHomeScreen.lockHeight's scale).
     let textScale: CGFloat
+    /// LockBarView.waitSaysUpdating: a waiting change reads Updating… in the confirmed state's colours.
+    var waitSaysUpdating = false
     @Environment(\.colorScheme) private var scheme
+
+    /// The state the colours show (true: locked): the knob's side, or while a change waits on riding mode's switch, the
+    /// state the scooter last confirmed (unknown draws as locked: the neutral look).
+    static func looksLocked(knobLocked: Bool, bar: ControlPanel.LockBar, waitSaysUpdating: Bool) -> Bool {
+        waitSaysUpdating && bar.pending ? bar.state != .unlocked : knobLocked
+    }
+
+    /// The switch's word: the confirmed state, or while a change waits, Clean Home's asked side (Android) or riding mode's
+    /// Updating… (ControlPanel.LockBar.word), so riding mode never reads Locked or Unlocked before the scooter confirms.
+    static func shownWord(knobLocked: Bool, bar: ControlPanel.LockBar, waitSaysUpdating: Bool) -> String {
+        guard bar.pending, !waitSaysUpdating else { return bar.word }
+        return knobLocked ? ControlsText.lockLocked : ControlsText.lockUnlocked
+    }
 
     /// Ui's dim (Android): the unavailable thumb. The unlocked word and arrow are LockThumbInk.unlockedWord (#965).
     static let dim = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x878982) : UIColor(hex: 0x7A7C76) })
@@ -377,7 +397,8 @@ private struct HomeLockDrawing: View {
         let available = bar.target != nil || bar.pending
         let known = bar.state != .unknown
         let locked = resting == 1
-        let unlocked = !locked && known
+        // The colours: the knob's side, or riding mode's confirmed state while a change waits (looksLocked).
+        let unlocked = !HomeLockDrawing.looksLocked(knobLocked: locked, bar: bar, waitSaysUpdating: waitSaysUpdating) && known
         let dark = scheme == .dark
         let w = size.width, h = size.height
         let radius = min(20, h / 2)
@@ -409,7 +430,7 @@ private struct HomeLockDrawing: View {
                     .opacity(alpha)
                     .position(x: locked ? cx - knob - CGFloat(HomeLockBarFit.arrowGapDp) : cx + knob + CGFloat(HomeLockBarFit.arrowGapDp), y: h / 2)
             }
-            thumb(available: available, locked: locked, dark: dark)
+            thumb(available: available, locked: !unlocked, dark: dark)
                 .frame(width: knob * 2, height: knob * 2)
                 .position(x: cx, y: h / 2)
         }
@@ -418,15 +439,21 @@ private struct HomeLockDrawing: View {
 
     /// The state word ("Locked", "Unlocked"): 15 pt semibold, 13 where 15 doesn't fit, one line.
     private func word(locked: Bool, unlocked: Bool, available: Bool) -> some View {
-        // While a change waits the switch keeps the state word of the side asked for (lockRungs of the shown value); the
-        // spinner on the thumb says it's waiting.
-        let shown: String = bar.pending ? (locked ? ControlsText.lockLocked : ControlsText.lockUnlocked) : bar.word
+        // While a change waits Clean Home's switch keeps the state word of the side asked for (lockRungs of the shown value)
+        // and riding mode's says Updating… (shownWord); the spinner on the thumb says it's waiting.
+        let shown = HomeLockDrawing.shownWord(knobLocked: locked, bar: bar, waitSaysUpdating: waitSaysUpdating)
         let color: Color = !available ? HomeLockDrawing.dim : unlocked ? VoltPalette.unlockedWord : VoltPalette.text
         return ViewThatFits(in: .horizontal) {
             Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.wordSp) * textScale)).lineLimit(1).fixedSize()
             Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.smallWordSp) * textScale)).lineLimit(1).fixedSize()
-            Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.smallWordSp) * textScale))
-                .lineLimit(1).minimumScaleFactor(0.5)
+            if waitSaysUpdating && bar.pending {
+                // A long Updating… (Bezig met bijwerken…) that fits neither size leaves the lane empty: the knob's spinner
+                // says it's waiting and VoiceOver says Updating; never a shrunken word (the narrow-label ladder).
+                Color.clear.frame(width: 0, height: 0)
+            } else {
+                Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.smallWordSp) * textScale))
+                    .lineLimit(1).minimumScaleFactor(0.5)
+            }
         }
         .foregroundStyle(color)
     }

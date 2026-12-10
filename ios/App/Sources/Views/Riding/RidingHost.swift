@@ -108,6 +108,15 @@ final class RidingHost: ObservableObject {
     @Published private(set) var fading: RidingModel?
     /// Leaving lands on Home (MainActivity.closeRiding: showPage(HubPages.HOME)); RootView's page stack sets it.
     var showHome: () -> Void = {}
+    /// A tapped notice opened its page (NoticeTaps) while riding mode was up or waiting to be restored: leaving lands on
+    /// that page instead of Home, as Android's deferred maintenance tap opens once riding mode closes (pendMaintenance,
+    /// then showMaintenanceFromNotice in the rebuild that follows closeRiding or dropRiding).
+    private(set) var noticeRouted = false
+
+    /// NoticeTaps opened a page: kept for riding mode's close when riding mode is up (or a rebuilt scene will bring it back).
+    func noticeOpenedPage() {
+        if model != nil || resume != nil { noticeRouted = true }
+    }
     /// Tests and Reduce Motion: whether the crossfade runs (Android: animations on).
     var motionOn: () -> Bool = { !UIAccessibility.isReduceMotionEnabled }
     /// Runs the fade's end after its seconds on the main queue; tests take it and run it themselves (no real-time waits).
@@ -259,9 +268,12 @@ final class RidingHost: ObservableObject {
     private func close() {
         guard let m = model else { return }
         m.close()
-        // Every way out lands on Home, under riding mode as it fades out (220 ms, Motion.CROSSFADE_MS).
+        // Every way out lands on Home, under riding mode as it fades out (220 ms, Motion.CROSSFADE_MS), or on the page a
+        // notice tapped while riding opened (noticeRouted), which is already under it.
         let fades = motionOn()
-        RidingCrossfade.instantly { showHome(); model = nil; fading = fades ? m : nil }
+        let keepPage = noticeRouted
+        noticeRouted = false
+        RidingCrossfade.instantly { if !keepPage { showHome() }; model = nil; fading = fades ? m : nil }
         if fades {
             afterFade(RidingCrossfade.seconds) { [weak self, weak m] in
                 guard let self, let m, self.fading === m else { return }
@@ -296,6 +308,8 @@ final class RidingHost: ObservableObject {
         if RidingSession.Resume.restoresHome(kept, autoEndsNow: app.rides.autoEnds, now: linkLog.now(), recording: app.rides.recording,
                                              elapsedMs: app.rides.clock.nowMs) {
             resume = nil
+            // Home, or the page a notice opened while it waited (already shown: nothing to undo).
+            noticeRouted = false
             app.chargeAlerts.ridingModeClosed()
             return nil
         }
