@@ -1809,8 +1809,7 @@ public final class RideStore {
      * in the same read, before the rename; false whenever it can't tell.
      */
     static boolean reassignJournal(File source, File destination, String profile, String own) throws IOException {
-        if (profile == null || profile.isEmpty() || profile.length() > 160)
-            throw new IOException("Choose a destination scooter.");
+        destination(profile);
         File temporary = new File(source.getPath() + ".mapping");
         Mapped mapped;
         try (FileOutputStream bytes = new FileOutputStream(temporary)) {
@@ -1820,7 +1819,7 @@ public final class RideStore {
         } catch (IOException failure) { temporary.delete(); throw failure; }
         try {
             if (mapped.scooter == null || !profile.equals(inspectStaged(temporary).scooterId) || !temporary.renameTo(destination))
-                throw new IOException("Could not associate the restored ride.");
+                throw notAssociated();
         } catch (IOException failure) { temporary.delete(); throw failure; }
         return own != null && own.equals(mapped.scooter) && mapped.canonical != null && mapped.raw != null
                 && mapped.canonicalSize == mapped.rawSize && MessageDigest.isEqual(mapped.canonical, mapped.raw);
@@ -1833,17 +1832,22 @@ public final class RideStore {
      * ride is never added (this phone has it), so a review compares it rather than refusing.
      */
     static Digest reassignedDigest(File source, String profile) throws IOException {
-        if (profile == null || profile.isEmpty() || profile.length() > 160)
-            throw new IOException("Choose a destination scooter.");
+        destination(profile);
         MessageDigest hash = sha256(); long[] size = {0};
         OutputStream sink = new OutputStream() {
             @Override public void write(int b) { hash.update((byte) b); size[0]++; }
             @Override public void write(byte[] b, int off, int len) { hash.update(b, off, len); size[0] += len; }
         };
         Mapped mapped = mapRecords(source, profile, false, sink);
-        if (mapped.scooter == null) throw new IOException("Could not associate the restored ride.");
+        if (mapped.scooter == null) throw notAssociated();
         return new Digest(size[0], hash.digest());
     }
+    /** A scooter a journal can be written for: refused as the rider's choice otherwise. */
+    private static void destination(String profile) throws IOException {
+        if (profile == null || profile.isEmpty() || profile.length() > 160)
+            throw new IOException("Choose a destination scooter.");
+    }
+    private static IOException notAssociated() { return new IOException("Could not associate the restored ride."); }
     /** A journal's size and SHA-256. */
     static final class Digest {
         final long size; final byte[] sha256;

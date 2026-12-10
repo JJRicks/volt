@@ -18,6 +18,12 @@ final class BackupTransaction {
     private static final String[] FOLDERS = {"rides", "phone-rides", "charge-recordings"};
     private BackupTransaction() { }
 
+    /** Refuses in the restore's own words (NO_SPACE) unless `need` bytes are free where a restore works: the restore's
+     * own writes, and a merge review's (BackupArchive.checkRoom, #1042 r1 F03). */
+    static void requireSpace(BackupArchive.Storage storage, long need) throws BackupException {
+        if (storage.usableSpace(storage.work()) < need) throw new BackupException(BackupException.Code.NO_SPACE, M.backupEngineNotEnoughFreeStorage());
+    }
+
     static void apply(BackupArchive.Storage storage, BackupArchive.Plan approved) throws IOException {
         if (approved == null) throw new BackupException(M.backupEngineReviewBackupFirst());
         BackupArchive.Prepared prepared = approved.prepared;
@@ -46,7 +52,7 @@ final class BackupTransaction {
         if (history && databaseExisted) need += database.length() * (approved.replace ? 1 : 2);
         if (history && !approved.replace && incomingDatabase.isFile()) need += incomingDatabase.length();
         for (String root : roots) need += size(new File(storage.files(), root));
-        if (storage.usableSpace(storage.work()) < need) throw new BackupException(BackupException.Code.NO_SPACE, M.backupEngineNotEnoughFreeStorage());
+        requireSpace(storage, need);
         File merged = new File(prepared.directory, "merged.db");
         try {
             if (history && !approved.replace) progress.step(RestoreProgress.HISTORY, 0, RestoreProgress.UNCOUNTED);

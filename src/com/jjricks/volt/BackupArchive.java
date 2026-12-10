@@ -1045,7 +1045,7 @@ final class BackupArchive {
         List<Long> largest = new ArrayList<>(rides); largest.sort(Collections.reverseOrder());
         long need = BackupTransaction.MARGIN + 2 * charges;
         for (int i = 0; i < Math.min(largest.size(), RestoreWorkers.threads()); i++) need += largest.get(i);
-        if (storage.usableSpace(storage.work()) < need) throw new BackupException(BackupException.Code.NO_SPACE, M.backupEngineNotEnoughFreeStorage());
+        BackupTransaction.requireSpace(storage, need);
     }
     /**
      * The digest a staged recording's journal would have once written for `target`, written nowhere (#1042 r1 F03), from
