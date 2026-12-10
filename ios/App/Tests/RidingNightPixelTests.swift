@@ -88,14 +88,17 @@ final class RidingNightPixelTests: XCTestCase {
         XCTAssertEqual(found, [], "a UIKit-backed view inside riding mode draws as SwiftUI's yellow placeholder under night vision")
     }
 
-    /// Night vision off leaves the effect out of the drawing (isEnabled), so even a UIKit-backed view draws itself; on, the
-    /// same view is SwiftUI's placeholder, which is why nothing under the effect may be one. A ProgressView in a window of
-    /// the test host's scene: off, its spinner's thin grey strokes; on, a filled box.
-    func testTheEffectFlattensOnlyWhileNightVisionShows() throws {
+    /// Why nothing under the effect may be UIKit-backed (R1b's probe, Dec 10): SwiftUI flattens the view for the effect
+    /// even while it's disabled (night vision off, isEnabled false), so a ProgressView there is the yellow placeholder with
+    /// night vision off and on alike. Applying the effect only while night vision shows would let one draw while it's off,
+    /// but swapping the modifier in and out rebuilds the riding view (its state and VoiceOver's place) at each turn of
+    /// night vision; the guard above keeps such views out instead. Written only when RENDER_DIR is set.
+    func testTheEffectFlattensEvenWhileOffRender() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
         func scene() -> UIWindowScene? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
         let end = Date().addingTimeInterval(10)
         while scene() == nil && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-        func lit(amount: Float) throws -> Double {
+        func shot(amount: Float) throws {
             let box = CGRect(x: 0, y: 0, width: 120, height: 120)
             let host = UIHostingController(rootView: ZStack { Color.black; ProgressView().controlSize(.large).tint(.white) }
                 .frame(width: box.width, height: box.height).nightVision(amount: amount))
@@ -111,21 +114,9 @@ final class RidingNightPixelTests: XCTestCase {
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
             let image = UIGraphicsImageRenderer(bounds: box, format: format).image { _ in window.drawHierarchy(in: box, afterScreenUpdates: true) }
-            if let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] {
-                try image.pngData()?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("night-effect-progress-\(amount > 0 ? "on" : "off").png"))
-            }
-            let cg = try XCTUnwrap(image.cgImage)
-            let w = cg.width, h = cg.height
-            var data = [UInt8](repeating: 0, count: w * h * 4)
-            let ctx = try XCTUnwrap(CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-            var count = 0
-            for i in 0..<(w * h) where Int(data[i * 4]) + Int(data[i * 4 + 1]) + Int(data[i * 4 + 2]) > 90 { count += 1 }
-            return Double(count) / Double(w * h)
+            try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent("night-effect-progress-\(amount > 0 ? "on" : "off").png"))
         }
-        let off = try lit(amount: 0), on = try lit(amount: 1)
-        print("night effect probe: lit share off \(off), on \(on)")
-        XCTAssertLessThan(off, 0.12, "off: the spinner's own strokes, no placeholder")
+        try shot(amount: 0)
+        try shot(amount: 1)
     }
 }
