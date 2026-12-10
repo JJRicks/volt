@@ -171,6 +171,8 @@ follow, and `details` is `asked=<monotonic ms>`, when Volt asked. A reader count
 when nothing but `FAST` rows came since that frame's `COMMIT`, it arrived no later than
 the frame and at most 5 seconds before it (and not before the first frame after a gap),
 and its value is in range; anything else is ignored on its own and never drops a frame.
+Journal repair (after a crash, or before a rename) agrees: a `FAST` row inside a frame
+(never written by Volt) is dropped and the frame kept.
 They raise a ride's maximum speed, peak power and maximum current; energy, distance,
 averages and coverage stay on the once-a-second frames. The expanded ride graph draws
 them in Wheel speed, Power and Voltage. Older Volt versions and the iPhone app skip them

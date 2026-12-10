@@ -45,6 +45,8 @@ public final class RideStoreFastTest {
         writeFailsInsideTheFastRowsThenASample();     // #1053 round 1, F04 (F03)
         malformedFastRowInsideAFrame();               // #1053 round 1, F08 (F09, F10)
         survivingVoltageWithoutItsCurrent();          // #1053 round 1, F07
+        fastRowsInsideAFrameSurviveARepair();         // #1053 round 2, F04
+        renameAfterAFailedCutBack();                  // #1053 round 2, F03
         System.out.println("RideStoreFastTest: " + checks + " checks passed");
     }
 
@@ -756,5 +758,95 @@ public final class RideStoreFastTest {
         check(drawn, "The expanded chart's voltage line has it");
         RideStore.Summary summary = store.get("00000000-0000-4000-8000-000000000001");
         check(summary.peakAbsolutePowerW == 49.5 * 20 && summary.maximumAbsoluteCurrentA == 20.0, "Stats still take only the pair: " + summary.peakAbsolutePowerW);
+    }
+
+    // ---- Round 2 (#1053) --------------------------------------------------------------------------------------------
+
+    /**
+     * F04 (round 2): journal repair (a rename, a recovery) follows the reader's FAST rule. A FAST row inside a frame, valid
+     * or malformed, is dropped and the frame kept, so the journal replays the same before and after the repair. Before,
+     * repair ended the frame at the FAST row and a rename deleted a frame the replay had counted.
+     */
+    private static void fastRowsInsideAFrameSurviveARepair() throws Exception {
+        String[][] inside = {
+                {fastRow(1900, 2, "speed_kmh", "30.5", "km/h", 113), "a valid FAST row"},
+                {row("FAST", WALL + 1900, 1900, "2", "speed_kmh", "x", "km/h", "113", "1900", ""), "a malformed FAST row"},
+                {fastRow(1900, 2, "speed_kmh", "30.5", "km/h", 113) + row("FAST", WALL + 1900, 1900, "2", "speed_kmh", "30.5", "km/h", "x", "1900", ""), "a valid and a malformed FAST row"},
+        };
+        for (String[] c : inside) {
+            for (boolean beforeSensors : new boolean[] {true, false}) {
+                String text = HEADER + row("START", WALL, 0, "", "scooter", "", "", "", "", "");
+                for (int k = 1; k <= 3; k++) {
+                    long mono = k * 1000L;
+                    text += row("BEGIN", WALL + mono, mono, Integer.toString(k), "", "1", "", "", "", "");
+                    if (k == 2 && beforeSensors) text += c[0];
+                    text += row("SENSOR", WALL + mono, mono, Integer.toString(k), "speed_kmh", Double.toString(10.0 + k), "km/h", "146", Long.toString(mono - 100), "");
+                    if (k == 2 && !beforeSensors) text += c[0];
+                    text += row("COMMIT", WALL + mono, mono, Integer.toString(k), "", "1", "", "", "", "");
+                }
+                text += row("STOP", WALL + 3500, 3500, "", "", "", "", "", "", "");
+                String why = c[1] + (beforeSensors ? ", before the frame's readings" : ", after them");
+                File dir = directory(); String id = "00000000-0000-4000-8000-000000000002";
+                File journal = new File(dir, id + ".csv"); write(journal, text);
+                RideStore.Summary before = RideStore.inspectJournal(journal);
+                check(before.sampleCount == 3, "fixture: the replay keeps the frame (" + why + "): " + before.sampleCount);
+                new RideStore(dir).rename(id, "Renamed");
+                RideStore.Summary after = RideStore.inspectJournal(journal);
+                check(after.sampleCount == before.sampleCount, "A rename keeps the frame (" + why + "): " + after.sampleCount);
+                check(beginFrames(journal).equals(Arrays.asList("1", "2", "3")), "Every frame is still on disk (" + why + "): " + beginFrames(journal));
+                check(!text(journal).contains(",FAST,"), "The FAST row inside the frame is dropped (" + why + ")");
+                Map<String, Object> a = fields(before), b = fields(after);
+                a.remove("label"); b.remove("label");
+                check(a.equals(b) && "Renamed".equals(after.label), "The replay is the same before and after the rename (" + why + "):\n" + a + "\n" + b);
+                RideStore.Summary again = RideStore.inspectJournal(journal);
+                new RideStore(dir).rename(id, "Again");
+                check(RideStore.inspectJournal(journal).sampleCount == again.sampleCount, "A second rename changes nothing (" + why + ")");
+            }
+        }
+        // FAST rows after a COMMIT (where Volt writes them) are kept by repair, as before.
+        File dir = directory(); String id = "00000000-0000-4000-8000-000000000003";
+        File journal = new File(dir, id + ".csv");
+        write(journal, journal(3, fastRow(2900, 3, "speed_kmh", "30.5", "km/h", 113)));
+        new RideStore(dir).rename(id, "Renamed");
+        check(text(journal).contains(",2900,3,speed_kmh,30.5,") && RideStore.inspectJournal(journal).maximumSpeedKmh == 30.5, "A FAST row after its COMMIT survives the repair and counts");
+    }
+
+    /**
+     * F03 (round 2): storage fills inside a frame's FAST rows and the cut back to the COMMIT fails too, so the next write
+     * must cut there first. A rename in between cuts first itself: the RENAME row it writes survives the next frame, and
+     * the ride keeps its new name after stop and on replay.
+     */
+    private static void renameAfterAFailedCutBack() throws Exception {
+        int n = keepThreshold();
+        long room = roomIntoFastRows(n);
+        File dir = directory(); RideStore store = keepStore(dir);
+        String id = store.start("scooter", "Keep", WALL, 0);
+        recordKeepRide(store, n - 1, n, true, 0, 0);
+        File journal = new File(dir, id + ".csv");
+        RideStore.appendRoomForTests = room; RideStore.cutFailuresForTests = 1;
+        try {
+            long mono = n * 1000L;
+            store.sample(WALL + mono, mono, frame(mono, 300, 12, 50, 6, 10), keepFast(n, n));
+        } finally { RideStore.appendRoomForTests = -1; }
+        check(RideStore.cutFailuresForTests == 0, "fixture: the cut back to the COMMIT failed");
+        RideStore.cutFailuresForTests = 0;
+        String torn = text(journal);
+        int commitEnd = torn.lastIndexOf("1,COMMIT,");
+        check(commitEnd > 0 && torn.indexOf("1,FAST,", commitEnd) > 0 && !torn.endsWith("\n"), "fixture: the torn FAST rows are still on disk");
+        store.rename(id, "Renamed");
+        long mono = (n + 1) * 1000L;
+        store.sample(WALL + mono, mono, frame(mono, 300, 2, 50, 6, 10), keepFast(n + 1, n + 2));
+        List<String> rows = lines(journal);
+        long renames = rows.stream().filter(l -> event(l).equals("RENAME")).count();
+        check(renames == 1, "The RENAME row survives the next frame: " + renames);
+        boolean tornLeft = false;
+        for (String l : rows) tornLeft |= event(l).equals("FAST") && l.split(",", -1)[5].equals(Integer.toString(n));
+        check(!tornLeft, "Frame " + n + "'s torn FAST rows are gone");
+        check(beginFrames(journal).size() == n + 1, "Every frame saved: " + beginFrames(journal).size());
+        RideStore.Summary stopped = store.stop(WALL + mono + 100, mono + 100, "", true);
+        check("Renamed".equals(stopped.label), "stop() keeps the new name: " + stopped.label);
+        RideStore.Summary replayed = new RideStore(dir).get(id);
+        check(replayed != null && "Renamed".equals(replayed.label), "The replay has the new name");
+        check(stopped.toJson().equals(replayed.toJson()), "stop()'s summary equals the replay");
     }
 }
