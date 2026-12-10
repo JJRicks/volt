@@ -2398,8 +2398,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             // While a tap waits, the hint says what a double-tap does then (LockWaitLook.hint): it takes an unsent tap back,
             // and does nothing once the tap has gone out.
             LockWaitLook.Hint hint=LockWaitLook.hint(locked,waiting,lockQueue.target(),lockQueue.isSent());
-            setContentDescription(locked==null?T.mainLockSwitchUnavailable():saved?lastKnown
-                    :hint==LockWaitLook.Hint.CANCEL?(locked?T.mainLockSwitchLockedCancel():T.mainLockSwitchUnlockedCancel())
+            setContentDescription(locked==null?T.mainLockSwitchUnavailable():saved?lastKnown:hint==LockWaitLook.Hint.CANCEL
+                    ?(locked?T.mainLockSwitchLockedCancel():T.mainLockSwitchUnlockedCancel())
                     :hint==LockWaitLook.Hint.SENT?(locked?T.mainLockSwitchLockedSent():T.mainLockSwitchUnlockedSent())
                     :locked?T.mainLockSwitchLocked():T.mainLockSwitchUnlocked());
             // While a change waits TalkBack keeps the confirmed state above and hears Updating… as the state (LockWaitLook.spoken).
