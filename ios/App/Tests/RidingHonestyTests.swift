@@ -348,10 +348,13 @@ final class RidingHonestyTests: XCTestCase {
 
     /// Another setting's write in flight (its answer held back), so a Home tap waits behind it in Home's queue.
     private func otherWriteInFlight(_ c: ScooterConnection) throws {
+        var why: [String] = []
         for (feature, value) in [("cruise_control", 1), ("energy_recovery", 60), ("traction_control", 1)] {
-            if case .sent = c.change(feature, to: value) { return }
+            let r = c.change(feature, to: value)
+            if case .sent = r { return }
+            why.append("\(feature): \(r)")
         }
-        XCTFail("no other setting could be written")
+        XCTFail("no other setting could be written: \(why)")
     }
 
     /// F1: a Home tap Home's queue still holds (behind another write) reads Updating… on riding mode's lock too, in the
@@ -423,6 +426,9 @@ final class RidingHonestyTests: XCTestCase {
         pick(RidingLayout.FOCUS)
         connect()
         let c = try XCTUnwrap(app.connection)
+        transport.ride(speedTenths: 0) // a motion report: the scooter takes a write
+        clock.advance(500)
+        settle()
         app.rides.notifyLong("Older")
         try XCTUnwrap(transport.scooter).acknowledgesChanges = false
         try otherWriteInFlight(c)

@@ -63,6 +63,8 @@ final class HomeLockHonestyTests: XCTestCase {
         XCTAssertEqual(lockFrames(c), 1)
 
         c.homeLockTap(true)
+        // Right after a change Home's queue may hold the tap a moment (as on main); it goes out once.
+        for _ in 0..<20 where lockFrames(c) < 2 { clock.advance(100) }
         XCTAssertEqual(lockFrames(c), 2, "one more tap, one more frame")
         bar = DashboardState(c).lockBar
         XCTAssertEqual(bar.word, ControlsText.lockUpdating)
@@ -102,72 +104,77 @@ final class HomeLockHonestyTests: XCTestCase {
     }
 
     /// Every end but a readback goes back to the confirmed words at once: a held tap's hold running out, a take-back, a
-    /// refusal, no readback (the change's timeout), and a dropped link (the last-known words, never a bare Locked).
+    /// refusal, no readback (the change's timeout), and a dropped link (the last-known words, never a bare Locked). Each
+    /// from a fresh connection (locked, nothing in flight).
     func testEveryOtherEndGoesBackToTheConfirmedWordsAtOnce() throws {
-        let (c, clock) = simulation()
-        let scooter = try XCTUnwrap(c.simulationScene?.scooter)
-        // Held, then the hold runs out.
-        scooter.acknowledgesChanges = false
-        guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
-        c.homeLockTap(false)
-        XCTAssertEqual(DashboardState(c).lockBar.word, ControlsText.lockUpdating)
-        clock.advance(LockTapQueue.holdMs + 200)
-        var bar = DashboardState(c).lockBar
-        XCTAssertFalse(bar.pending)
-        XCTAssertEqual(bar.word, ControlsText.lockLocked, "timed out: the confirmed word")
-        XCTAssertEqual(bar.note, TextCatalog.string("ble_lock_not_ready"))
-        XCTAssertEqual(lockFrames(c), 0)
-        scooter.acknowledgesChanges = true
-        for _ in 0..<40 where c.phase != .ready || c.controls.busy { clock.advance(500) }
-        XCTAssertFalse(c.controls.busy)
-
-        // Held, then taken back with a second tap.
-        guard case .sent = c.change("charge_limit", to: 80) else { return XCTFail("charge limit refused") }
-        c.homeLockTap(false)
-        XCTAssertEqual(DashboardState(c).lockBar.word, ControlsText.lockUpdating)
-        c.homeLockTap(true)
-        bar = DashboardState(c).lockBar
-        XCTAssertFalse(bar.pending, "taken back")
-        XCTAssertEqual(bar.word, ControlsText.lockLocked)
-        for _ in 0..<10 { clock.advance(500) }
-        XCTAssertEqual(lockFrames(c), 0, "nothing sent")
-
-        // Sent and refused.
-        scooter.refusesChanges = 1
-        c.homeLockTap(false)
-        XCTAssertEqual(lockFrames(c), 1)
-        for _ in 0..<20 where c.controls.lock.pending { clock.advance(250) }
-        bar = DashboardState(c).lockBar
-        XCTAssertFalse(bar.pending)
-        XCTAssertEqual(bar.word, ControlsText.lockLocked, "refused: the confirmed word")
-        XCTAssertNotNil(bar.note)
-        scooter.refusesChanges = nil
-
-        // Sent, no readback: the change's timeout.
-        scooter.acknowledgesChanges = false
-        c.homeLockTap(false)
-        XCTAssertEqual(lockFrames(c), 2)
-        XCTAssertEqual(DashboardState(c).lockBar.word, ControlsText.lockUpdating)
-        for _ in 0..<80 where c.controls.lock.pending { clock.advance(250) }
-        bar = DashboardState(c).lockBar
-        XCTAssertFalse(bar.pending)
-        XCTAssertNotEqual(bar.word, ControlsText.lockUnlocked, "never the asked side's word")
-        XCTAssertNotEqual(bar.word, ControlsText.lockUpdating)
-        scooter.acknowledgesChanges = true
-
-        // Held while the link drops: put back, the last-known words.
-        for _ in 0..<40 where c.phase != .ready || c.controls.busy { clock.advance(500) }
-        if case .sent = c.change("charge_limit", to: 90) {
+        // Held behind another write that never ends, then the hold runs out.
+        do {
+            let (c, clock) = simulation()
+            try XCTUnwrap(c.simulationScene?.scooter).acknowledgesChanges = false
+            guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
             c.homeLockTap(false)
             XCTAssertEqual(DashboardState(c).lockBar.word, ControlsText.lockUpdating)
+            clock.advance(LockTapQueue.holdMs + 200)
+            let bar = DashboardState(c).lockBar
+            XCTAssertFalse(bar.pending)
+            XCTAssertEqual(bar.word, ControlsText.lockLocked, "timed out: the confirmed word")
+            XCTAssertEqual(bar.note, TextCatalog.string("ble_lock_not_ready"))
+            XCTAssertEqual(lockFrames(c), 0)
         }
-        c.close()
-        bar = DashboardState(c).lockBar
-        XCTAssertFalse(bar.pending)
-        XCTAssertNotEqual(bar.word, ControlsText.lockLocked, "offline: the last-known words, never a bare Locked")
-        XCTAssertNotEqual(bar.word, ControlsText.lockUnlocked)
-        XCTAssertNotEqual(bar.word, ControlsText.lockUpdating)
-        XCTAssertEqual(lockFrames(c), 2)
+        // Held, then taken back with a second tap.
+        do {
+            let (c, clock) = simulation()
+            guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
+            c.homeLockTap(false)
+            XCTAssertEqual(DashboardState(c).lockBar.word, ControlsText.lockUpdating)
+            c.homeLockTap(true)
+            let bar = DashboardState(c).lockBar
+            XCTAssertFalse(bar.pending, "taken back")
+            XCTAssertEqual(bar.word, ControlsText.lockLocked)
+            for _ in 0..<10 { clock.advance(500) }
+            XCTAssertEqual(lockFrames(c), 0, "nothing sent")
+        }
+        // Sent and refused.
+        do {
+            let (c, clock) = simulation()
+            try XCTUnwrap(c.simulationScene?.scooter).refusesChanges = 1
+            c.homeLockTap(false)
+            XCTAssertEqual(lockFrames(c), 1)
+            XCTAssertEqual(DashboardState(c).lockBar.word, ControlsText.lockUpdating)
+            for _ in 0..<20 where c.controls.lock.pending { clock.advance(250) }
+            let bar = DashboardState(c).lockBar
+            XCTAssertFalse(bar.pending)
+            XCTAssertEqual(bar.word, ControlsText.lockLocked, "refused: the confirmed word")
+            XCTAssertNotNil(bar.note)
+        }
+        // Sent, no readback: the change's timeout.
+        do {
+            let (c, clock) = simulation()
+            try XCTUnwrap(c.simulationScene?.scooter).acknowledgesChanges = false
+            c.homeLockTap(false)
+            XCTAssertEqual(lockFrames(c), 1)
+            XCTAssertEqual(DashboardState(c).lockBar.word, ControlsText.lockUpdating)
+            for _ in 0..<80 where c.controls.lock.pending { clock.advance(250) }
+            let bar = DashboardState(c).lockBar
+            XCTAssertFalse(bar.pending)
+            XCTAssertNotEqual(bar.word, ControlsText.lockUnlocked, "never the asked side's word")
+            XCTAssertNotEqual(bar.word, ControlsText.lockUpdating)
+            XCTAssertEqual(lockFrames(c), 1)
+        }
+        // Held while the link drops: put back, the last-known words.
+        do {
+            let (c, _) = simulation()
+            guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
+            c.homeLockTap(false)
+            XCTAssertEqual(DashboardState(c).lockBar.word, ControlsText.lockUpdating)
+            c.close()
+            let bar = DashboardState(c).lockBar
+            XCTAssertFalse(bar.pending)
+            XCTAssertNotEqual(bar.word, ControlsText.lockLocked, "offline: the last-known words, never a bare Locked")
+            XCTAssertNotEqual(bar.word, ControlsText.lockUnlocked)
+            XCTAssertNotEqual(bar.word, ControlsText.lockUpdating)
+            XCTAssertEqual(lockFrames(c), 0)
+        }
     }
 
     // MARK: renders
@@ -222,14 +229,14 @@ final class HomeLockHonestyTests: XCTestCase {
         // Refused.
         scooter.refusesChanges = 1
         c.homeLockTap(c.controls.lock.state != .locked)
-        for _ in 0..<20 where c.controls.lock.pending { clock.advance(250) }
+        for _ in 0..<40 where c.homeLockQueue.waiting || c.controls.lock.pending { clock.advance(250) }
         XCTAssertFalse(DashboardState(c).lockBar.pending)
         try shoot("refused")
         scooter.refusesChanges = nil
         // Confirmed: the readback of the change.
         clock.advance(4_000)
         c.homeLockTap(c.controls.lock.state != .locked)
-        for _ in 0..<20 where c.controls.lock.pending { clock.advance(250) }
+        for _ in 0..<40 where c.homeLockQueue.waiting || c.controls.lock.pending { clock.advance(250) }
         XCTAssertFalse(DashboardState(c).lockBar.pending)
         try shoot("confirmed")
     }
