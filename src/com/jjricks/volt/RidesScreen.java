@@ -1579,9 +1579,10 @@ public final class RidesScreen implements AppScreen {
             final RideStore rideStore = service.rides; final PhoneRideStore phoneStore = service.phoneRides;
             fullLoad = chartLoader.submit(() -> {
                 try {
-                    List<RideStore.Point> all = rideStore.fullTrend(rideId);
+                    // With the ride's FAST samples (2.0.9): Power, Wheel speed and Voltage draw them; other lines as before.
+                    RideStore.Detail all = rideStore.fullDetail(rideId);
                     PhoneRideStore.Track track = phoneStore == null ? null : phoneStore.loadSnapshot(rideId);
-                    List<RideChartData.Series> prepared = RideChartData.forRide(all, track, miles, true, inferRegen, ride, temperatureUnit);
+                    List<RideChartData.Series> prepared = RideChartData.forRide(all, track, miles, inferRegen, ride, temperatureUnit);
                     host.activity().runOnUiThread(() -> {
                         if (!currentLoad(generation, expanded, dialog)) return;
                         fullLoad = null; expanded.fullDataLoaded = true;
