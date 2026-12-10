@@ -2190,7 +2190,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             boolean showBar=ready;
             if(lockReady!=null)Motion.reveal(lockRoot,lockReady,showBar);
             if(lockOffline!=null&&Motion.reveal(lockRoot,lockOffline,!showBar)&&lockOffline.getParent() instanceof CompactLockRow)((CompactLockRow)lockOffline.getParent()).surface(lockRoot!=null);
-            lockTitle.setText("lock".equals(pending)||lockQueue.waiting()?T.mainLockUpdating():shownLock==null?T.mainLockTitle():shownLock?T.mainLockLocked():T.mainLockUnlocked());
+            lockTitle.setText("lock".equals(pending)||lockQueue.waiting()?lockUpdatingWord():shownLock==null?T.mainLockTitle():shownLock?T.mainLockLocked():T.mainLockUnlocked());
             lockTitle.setTextColor(Boolean.FALSE.equals(shownLock)&&ready?design.danger:design.text);
             design.decorate(lockTitle,Boolean.FALSE.equals(shownLock)?"unlock":"lock");
             android.graphics.drawable.Drawable lockGlyph=lockTitle.getCompoundDrawablesRelative()[0];
@@ -2341,6 +2341,8 @@ public final class MainActivity extends Activity implements ScreenHost {
         }
         if(!dashboardLocks.isEmpty())loadLockViews(dashboardLocks.get(0));
     }
+    /** Updating…: Home's lock title, and every lock switch's word and TalkBack state while a lock change waits (LockWaitLook). */
+    private static String lockUpdatingWord(){return T.mainLockUpdating();}
     private final class LockControl extends View {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.text.TextPaint words=new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -2396,7 +2398,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             setContentDescription(locked==null?T.mainLockSwitchUnavailable():saved?lastKnown:locked?T.mainLockSwitchLocked():T.mainLockSwitchUnlocked());
             // While a change waits TalkBack keeps the confirmed state above and hears Updating… as the state (LockWaitLook.spoken).
             if(Build.VERSION.SDK_INT>=30){LockWaitLook.Spoken spoken=LockWaitLook.spoken(locked,saved,waiting);
-                setStateDescription(spoken==LockWaitLook.Spoken.UNAVAILABLE?T.mainLockUnavailable():spoken==LockWaitLook.Spoken.UPDATING?T.mainLockUpdating():spoken==LockWaitLook.Spoken.LOCKED?T.mainLockLocked():T.mainLockUnlocked());}
+                setStateDescription(spoken==LockWaitLook.Spoken.UNAVAILABLE?T.mainLockUnavailable():spoken==LockWaitLook.Spoken.UPDATING?lockUpdatingWord():spoken==LockWaitLook.Spoken.LOCKED?T.mainLockLocked():T.mainLockUnlocked());}
             invalidate();
         }
         private void cancelMotion(){if(motion!=null){motion.cancel();motion=null;}}
@@ -2530,7 +2532,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             // smaller word. The arrow is decorative, so it goes before the word does.
             // The lock bar's word: Updating… while a change waits, else the confirmed state's (LockWaitLook.compactWord).
             LockWaitLook.Word state=LockWaitLook.compactWord(this.value,waiting);
-            String[] rungs=compact&&state==LockWaitLook.Word.UPDATING?new String[]{T.mainLockUpdating()}:lockRungs(value,locked);
+            String[] rungs=compact&&state==LockWaitLook.Word.UPDATING?new String[]{lockUpdatingWord()}:lockRungs(value,locked);
             if(arrow&&lockRung(rungs,lockRoom(true,w,geometry))<0)arrow=false;
             float lane=arrow?design.dp(18):design.dp(4);
             float textLeft=locked||value==null?x+design.dp(18):x+geometry.diameter+lane,textRight=locked||value==null?x+w-geometry.diameter-lane:x+w-design.dp(18);
