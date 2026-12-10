@@ -246,7 +246,7 @@ private struct ExperimentalContent: View {
 
     @ViewBuilder private func rows(_ rows: [ExperimentalPage.Row]) -> some View {
         ForEach(Array(rows.enumerated()), id: \.element.key) { index, row in
-            if index > 0 { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.groupCardPaddingHorizontal) }
+            if index > 0 { SettingsDivider() }
             ExperimentalRowView(row: row, open: { sheet = ExperimentalSheetItem(key: row.key) }, act: { act(row) })
                 .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
         }
