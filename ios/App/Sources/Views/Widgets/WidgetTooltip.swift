@@ -142,3 +142,50 @@ extension View {
         modifier(WidgetTooltipControl(label: label, tooltip: tooltip, enabled: enabled, tapShowsTooltip: tapShowsTooltip, action: action))
     }
 }
+
+// MARK: Buttons with a tooltip (parity A19)
+
+/// What a long press does to the tap that ends it: Android's long click shows the tooltip and the lift then clicks
+/// nothing. `began` at each touch, `longPressed` when the hold completes, and `tap` (on the lift) says whether to act.
+struct TooltipTap: Equatable {
+    /// Android's long-press time as the other tooltips here take it (onLongPressGesture's default).
+    static let hold: Double = 0.5
+    private(set) var held = false
+    mutating func began() { held = false }
+    mutating func longPressed() { held = true }
+    /// Whether this lift acts: not after a long press, which it ends.
+    mutating func tap() -> Bool {
+        defer { held = false }
+        return !held
+    }
+}
+
+/// A Button with Android's tooltip (View.setTooltipText on a clickable view): a tap acts with the button's own press
+/// look (its ButtonStyle, set around it as usual); a long press shows `tooltip` in the Widgets popover and doesn't act.
+/// VoiceOver keeps the button as it was.
+struct TooltipButton<Label: View>: View {
+    let tooltip: String
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+    @State private var shown = false
+    @State private var tap = TooltipTap()
+    @GestureState private var down = false
+
+    var body: some View {
+        Button {
+            if tap.tap() { action() }
+        } label: {
+            label()
+        }
+        .simultaneousGesture(LongPressGesture(minimumDuration: TooltipTap.hold)
+            .updating($down) { _, state, _ in state = true }
+            .onEnded { _ in
+                tap.longPressed()
+                shown = true
+            })
+        .onChange(of: down) { (_: Bool, now: Bool) in if now { tap.began() } }
+        .popover(isPresented: $shown, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            WidgetTooltipBubble(text: tooltip)
+        }
+    }
+}

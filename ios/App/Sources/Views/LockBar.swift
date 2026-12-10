@@ -6,6 +6,7 @@
 // settle) and spins there while the change waits, and nothing else can be asked meanwhile. VoiceOver: a double-tap,
 // or the Lock / Unlock custom action.
 
+import QuartzCore
 import SwiftUI
 import VoltKit
 
@@ -53,6 +54,11 @@ struct LockBarView: View {
     /// The knob's place while a finger slides it; nil at rest and once a turn has voided the touch (the knob goes back).
     private var dragPosition: Float? { touch.voided ? nil : drag.position }
     @State private var settleWindow = LockSettle()
+    /// Clean Home's speed trail behind the thumb (LockSliderTrail): its samples, and whether the bar redraws every frame
+    /// for it (from a move until a little after the last one; never with Reduce Motion).
+    @State private var trailBox = LockTrailBox()
+    @State private var trailing = false
+    @State private var trailToken = 0
     /// The knob grows with the text, up to a size that leaves the word room on one line.
     private var knob: CGFloat { min(scaledKnob, 68) }
 
@@ -93,8 +99,11 @@ struct LockBarView: View {
             let position = dragPosition ?? restingPosition
             ZStack(alignment: .leading) {
                 if compact {
-                    HomeLockDrawing(bar: bar, geometry: geometry, position: position, size: proxy.size, dragging: dragPosition != nil,
-                                    resting: restingPosition, textScale: compactScale)
+                    // Redrawn each frame while the thumb moves and just after, so the trail behind it shrinks away.
+                    TimelineView(.animation(paused: !trailing || reduceMotion)) { _ in
+                        HomeLockDrawing(bar: bar, geometry: geometry, position: position, size: proxy.size, dragging: dragPosition != nil,
+                                        resting: restingPosition, textScale: compactScale, trail: trailBox, motion: !reduceMotion)
+                    }
                 } else {
                     Capsule().fill(trackFill)
                     Capsule().strokeBorder(bar.state == .unlocked && !bar.pending ? VoltPalette.accent.opacity(0.45) : VoltPalette.outline,
@@ -112,6 +121,9 @@ struct LockBarView: View {
             .onTapGesture { tapped() }
             // A haptic tick as a slide crosses the middle, as Android's.
             .onChange(of: dragPosition.map { $0 > 0.5 }) { old, new in if old != nil, new != nil, old != new { ticks += 1 } }
+            // The thumb moves (a slide, or a settle to a new side): the trail's frames run until shortly after.
+            .onChange(of: dragPosition) { (_: Float?, _: Float?) in wakeTrail() }
+            .onChange(of: restingPosition) { (_: Float, _: Float) in wakeTrail() }
         }
         // A turn or a fold mid-slide: the finger's place no longer means the side it meant, so the slide ends with
         // nothing asked and the knob goes back, as #950 ends the charge bar's and the widgets' gestures. Seen here as
@@ -147,6 +159,15 @@ struct LockBarView: View {
 
     /// CleanHomeScreen.lockHeight: 64 pt grown with large text (Volt's size times the iPhone's), less its 10 pt gap.
     private var compactHeight: CGFloat { CGFloat(HomeLockBarFit.heightDp(scale: Float(compactScale))) }
+
+    /// The trail's frames from now until 0.4 s after the thumb's last move (its 180 ms settle and 56 ms window inside).
+    private func wakeTrail() {
+        guard compact, !reduceMotion else { return }
+        trailing = true
+        trailToken += 1
+        let token = trailToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { if token == trailToken { trailing = false } }
+    }
 
     /// Android's text scale for the switch (Volt's text size times the system's): the iPhone's text size capped at
     /// Android's largest font scale, 2.0, so the bar and its word never grow past what Android's do.
@@ -359,16 +380,25 @@ private struct LockActions: ViewModifier {
 /// accent gradient and outline), the thumb in LockThumbInk's colours with Android's padlock line glyph (a spinner while a
 /// change waits), the arrow 10 pt past the thumb pointing the way it slides, and the state word centred in its lane,
 /// fading as the thumb leaves its side.
-private struct HomeLockDrawing: View {
+private struct HomeLockDrawing: View, Animatable {
     let bar: ControlPanel.LockBar
     let geometry: LockSliderGeometry
-    let position: Float
+    /// The thumb's place, drawn frame by frame as it settles (Animatable), so the trail follows it as Android's draw does.
+    var position: Float
     let size: CGSize
     let dragging: Bool
     let resting: Float
     /// Android's sp scale for the word (CleanHomeScreen.lockHeight's scale).
     let textScale: CGFloat
+    /// The speed trail's samples (a sample at each frame drawn) and whether motion is allowed (Reduce Motion off).
+    let trail: LockTrailBox
+    let motion: Bool
     @Environment(\.colorScheme) private var scheme
+
+    var animatableData: Double {
+        get { Double(position) }
+        set { position = Float(newValue) }
+    }
 
     /// Ui's dim (Android): the unavailable thumb. The unlocked word and arrow are LockThumbInk.unlockedWord (#965).
     static let dim = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x878982) : UIColor(hex: 0x7A7C76) })
@@ -409,11 +439,48 @@ private struct HomeLockDrawing: View {
                     .opacity(alpha)
                     .position(x: locked ? cx - knob - CGFloat(HomeLockBarFit.arrowGapDp) : cx + knob + CGFloat(HomeLockBarFit.arrowGapDp), y: h / 2)
             }
+            // The speed trail: faint, shrinking discs back to where the thumb was 56 ms ago, inside the track and under
+            // the thumb (MainActivity's lock slider draw; parity A13).
+            let discs = trailDiscs(available: available, cx: cx)
+            if !discs.isEmpty {
+                let ink = HomeLockDrawing.thumbFill(available: available, locked: locked, dark: dark)
+                Canvas { g, _ in
+                    for disc in discs {
+                        let r = disc.radius
+                        g.fill(Path(ellipseIn: CGRect(x: disc.x - r, y: h / 2 - r, width: 2 * r, height: 2 * r)), with: .color(ink.opacity(disc.alpha)))
+                    }
+                }
+                .frame(width: w, height: h)
+                .clipped()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
             thumb(available: available, locked: locked, dark: dark)
                 .frame(width: knob * 2, height: knob * 2)
                 .position(x: cx, y: h / 2)
         }
         .frame(width: w, height: h)
+    }
+
+    /// Samples the thumb now and reads the trail's discs behind it; none (and the trail cleared) without motion or while
+    /// the switch can't be used.
+    private func trailDiscs(available: Bool, cx: CGFloat) -> [LockSliderTrail.Disc] {
+        guard motion, available else { trail.trail.clear(); return [] }
+        let now = Int64((CACurrentMediaTime() * 1000).rounded(.down))
+        trail.trail.record(position, now)
+        let tail = trail.trail.tail(now, current: position)
+        let lag = cx - CGFloat(geometry.centerFor(tail))
+        return LockSliderTrail.discs(lag: lag, knob: CGFloat(geometry.radius), diameter: CGFloat(geometry.diameter), cx: cx)
+    }
+
+    /// The thumb's fill (LockThumbInk.thumb), which the trail's discs fade from.
+    static func thumbFill(available: Bool, locked: Bool, dark: Bool) -> Color {
+        switch LockThumbInk.thumb(available: available, locked: locked, dark: dark) {
+        case .dim: return HomeLockDrawing.dim
+        case .accent: return VoltPalette.accent
+        case .text: return VoltPalette.text
+        case .white: return .white
+        }
     }
 
     /// The state word ("Locked", "Unlocked"): 15 pt semibold, 13 where 15 doesn't fit, one line.
@@ -456,6 +523,73 @@ private struct HomeLockDrawing: View {
         }
         .accessibilityHidden(true)
     }
+}
+
+/// LockSliderTrail.java: a short history of the thumb's places on a monotonic clock, for the trail behind it. The trail
+/// runs from where the thumb was 56 ms ago to where it is now, so it lengthens with speed and shrinks to nothing within
+/// one window once the thumb stops. Visual only: it never touches the lock.
+struct LockSliderTrail: Equatable {
+    static let windowMs: Int64 = 56, capacity = 16
+    private var positions = [Float](repeating: 0, count: LockSliderTrail.capacity)
+    private var times = [Int64](repeating: 0, count: LockSliderTrail.capacity)
+    private var newest = -1, size = 0
+
+    mutating func clear() { newest = -1; size = 0 }
+    var isEmpty: Bool { size == 0 }
+
+    /// Adds a sample; a clock that goes backwards starts a fresh trail rather than inventing motion.
+    mutating func record(_ position: Float, _ nowMs: Int64) {
+        if size > 0 && nowMs < times[newest] { clear() }
+        if size > 0 && nowMs == times[newest] { positions[newest] = position; return }
+        newest = (newest + 1) % Self.capacity
+        positions[newest] = position
+        times[newest] = nowMs
+        if size < Self.capacity { size += 1 }
+    }
+
+    /// Where the thumb was one window ago, interpolated between samples, `current` being the sample at nowMs; current
+    /// itself when idle or empty.
+    mutating func tail(_ nowMs: Int64, current: Float) -> Float {
+        if size == 0 { return current }
+        if nowMs < times[newest] { clear(); return current }
+        let target = nowMs - Self.windowMs
+        var laterPosition = current, laterTime = nowMs
+        for i in 0..<size {
+            let index = (newest - i + Self.capacity) % Self.capacity
+            let time = times[index], position = positions[index]
+            if time <= target {
+                if laterTime == time { return position }
+                let f = Float(target - time) / Float(laterTime - time)
+                return position + (laterPosition - position) * f
+            }
+            laterPosition = position
+            laterTime = time
+        }
+        // The history doesn't reach a whole window back: the oldest sample kept bounds the trail.
+        return laterPosition
+    }
+
+    /// One of the trail's discs: its centre's x, radius and alpha (0...1, of the thumb's colour).
+    struct Disc: Equatable { let x: CGFloat; let radius: CGFloat; let alpha: Double }
+
+    /// The discs for a thumb `lag` points ahead of where it was (MainActivity's draw): the lag held within 1.5 thumbs;
+    /// none under half a point; 5 to 12 discs at most a third of a radius apart, each smaller and fainter toward the tail.
+    static func discs(lag raw: CGFloat, knob: CGFloat, diameter: CGFloat, cx: CGFloat) -> [Disc] {
+        let lag = max(-diameter * 1.5, min(diameter * 1.5, raw))
+        guard abs(lag) > 0.5 else { return [] }
+        let strength = min(1, abs(lag) / max(1, diameter))
+        let steps = max(5, min(12, Int((abs(lag) / max(1, knob * 0.35)).rounded(.up))))
+        return (1...steps).reversed().map { i in
+            let f = CGFloat(i) / CGFloat(steps + 1)
+            let alpha = (56 * strength * (1 - f) * 5 / CGFloat(steps)).rounded() / 255
+            return Disc(x: cx - lag * f, radius: knob * (1 - 0.15 * f), alpha: Double(alpha))
+        }
+    }
+}
+
+/// The trail's samples, kept across the drawing's frames (the drawing samples the thumb as it draws).
+final class LockTrailBox {
+    var trail = LockSliderTrail()
 }
 
 /// Android's settle window (LockControl): a change moves the knob to its side over 180 ms, and a touch that starts

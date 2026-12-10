@@ -182,7 +182,8 @@ struct RecordingMomentBody: View {
         let words = L.rideOpenRiding
         let wordsWidth = RecordingMeasure.width(words, .semibold, sp(RecordingFit.BUTTON_SP))
         let parts = RecordingFit.buttonParts(words: wordsWidth, room: Float(width) - 32, icon: 20, gap: 10, chevron: 18)
-        return Button(action: openRiding) {
+        // Its words on a long press (RecordingView's button: setTooltipText; parity A19).
+        return TooltipButton(tooltip: words, action: openRiding) {
             HStack(spacing: 0) {
                 if parts >= 1 { VoltLineIcon(key: "speed", size: 20).foregroundStyle(VoltPalette.accentText).padding(.trailing, 10) }
                 Text(words).font(Saira.fixed(.semibold, sp(RecordingFit.BUTTON_SP))).foregroundStyle(VoltPalette.text)
