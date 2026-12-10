@@ -62,7 +62,7 @@
     <!-- Note under those choices. "Volume slider" is the − / + slider riding mode shows at the bottom of the screen instead. -->
     <string name="riding_volume_keys_note" volt:screen="App preferences" volt:purpose="caption">Some phone mounts press a volume button by accident. Ignored stops the buttons changing the volume while riding mode is open, and riding mode shows a volume slider instead. The buttons work as usual everywhere else, and while the screen is off.</string>
     <!-- Label at the start of riding mode's volume slider (shown while the volume buttons are Ignored). Too narrow for it, the short form shows, then a speaker icon alone. -->
-    <string name="riding_volume" volt:screen="Riding mode volume slider" volt:purpose="label" volt:ladder="full" volt:max="64dp@15sp">Volume</string>
+    <string name="riding_volume" volt:screen="Riding mode volume slider" volt:purpose="label" volt:ladder="full" volt:overflow="short" volt:max="64dp@15sp">Volume</string>
     <string name="riding_volume_short" volt:screen="Riding mode volume slider" volt:purpose="label" volt:ladder="short" volt:max="40dp@15sp">Vol.</string>
     <!-- Spoken for the round − and + buttons beside riding mode's volume slider. -->
     <string name="riding_volume_down" volt:screen="Riding mode volume slider" volt:purpose="accessibility description">Volume down</string>
