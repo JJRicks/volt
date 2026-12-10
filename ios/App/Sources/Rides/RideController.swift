@@ -16,6 +16,7 @@
 
 import Combine
 import Foundation
+import os
 import UIKit
 import VoltKit
 
@@ -384,8 +385,9 @@ final class RideController: ObservableObject {
         return max(0, RideController.undoBarMs - (clock.nowMs - offer.offeredMs))
     }
 
-    /// Undo: the held ride comes back as a kept one (ScooterService.undoShortRide).
-    func undo(_ id: String) {
+    /// Undo: the held ride comes back as a kept one (ScooterService.undoShortRide). True when it is back.
+    @discardableResult
+    func undo(_ id: String) -> Bool {
         if undoOffer?.rideId == id { undoOffer = nil }
         // A phone recorder still finishing that ride moves its files first.
         phone?.drain()
@@ -393,7 +395,31 @@ final class RideController: ObservableObject {
         let back = queue.sync { recorder?.undo(id, phoneFiles: phoneFiles) ?? false }
         // As a kept ride: its automatic copy.
         if back { rangeGeneration += 1; autoExport.queue(id); autoExport.start(); loadRecent() }
+        return back
     }
+
+    /// The bar's Undo (MainActivity.undoFromBar, ScooterService.undoFromBar), tapped now by the clock, the bar having
+    /// appeared at shownMs: only the bar showing this ride's offer takes it (a replaced or leaving bar takes none);
+    /// inside ShortRideUndoGuard's guard, counted from the later of the bar's appearance and its offer's start, it is
+    /// ignored and the bar stays; after it the ride comes back and "Ride kept" shows as Android's long toast. Each one
+    /// taken is noted in the hold trace. True when the ride is back.
+    @discardableResult
+    func undoTapped(_ id: String, shownMs: Int64) -> Bool {
+        guard let offer = undoOffer, offer.rideId == id, offer.onScreen else { return false }
+        let since = clock.nowMs - max(shownMs, offer.offeredMs)
+        guard ShortRideUndoGuard.accepts(since) else { traceUndo(since, .ignored); return false }
+        let back = undo(id)
+        traceUndo(since, back ? .restored : .missing)
+        if back { notifyLong(L.rideKept) }
+        return back
+    }
+
+    private func traceUndo(_ sinceShownMs: Int64, _ outcome: ShortRideUndoGuard.Outcome) {
+        let note = ShortRideUndoGuard.note(wallMs: RideController.wallMs(), sinceShownMs: sinceShownMs, outcome: outcome)
+        noteHold(note)
+        RideController.undoLog.info("\(note, privacy: .public)")
+    }
+    private static let undoLog = Logger(subsystem: "com.jjricks.volt", category: "rides")
 
     /// The bar was shown for its time and went.
     func undoExpired(_ id: String) { if undoOffer?.rideId == id { undoOffer = nil } }
@@ -731,8 +757,8 @@ final class RideController: ObservableObject {
             else if let profile { settings.set(profile, forKey: RideController.riderHoldKey) }
         }
     }
-    /// The hold's changes as they happened, each with the scooter its key went to and the link looks published so far
-    /// (tests' diagnostics: the last 8).
+    /// The hold's changes as they happened, each with the scooter its key went to and the link looks published so far,
+    /// and each short-ride Undo (ShortRideUndoGuard.note) (diagnostics: the last 8).
     var holdTrace: [String] { holdTraceLock.lock(); defer { holdTraceLock.unlock() }; return trace }
     private var trace: [String] = []
     private let holdTraceLock = NSLock()
@@ -1115,6 +1141,25 @@ final class RideController: ObservableObject {
     }
 
     static func wallMs() -> Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded(.down)) }
+}
+
+/// ShortRideUndoGuard (Android): the short-ride bar's Undo ignores taps for 500 ms after the bar appears (owner, Dec 10
+/// 2026: it slides in under a finger that may already be tapping), and each Undo leaves a note in the hold trace, times
+/// and outcome only. ShortRideUndoGuardTest pins the same notes.
+enum ShortRideUndoGuard {
+    static let guardMs: Int64 = 500
+    /// Whether a tap sinceShownMs after the bar appeared counts: from guardMs on.
+    static func accepts(_ sinceShownMs: Int64) -> Bool { sinceShownMs >= guardMs }
+    enum Outcome: String { case ignored, restored, missing }
+    /// "undo wall=<ms> bar+<ms>ms inside|outside guard: <outcome>", or "undo wall=<ms> notice: <outcome>" for the
+    /// notice's Undo (sinceShownMs < 0; Android only).
+    static func note(wallMs: Int64, sinceShownMs: Int64, outcome: Outcome) -> String {
+        var parts = ["undo", "wall=" + String(wallMs)]
+        if sinceShownMs < 0 { parts.append("notice:") }
+        else { parts += ["bar+" + String(sinceShownMs) + "ms", accepts(sinceShownMs) ? "outside" : "inside", "guard:"] }
+        parts.append(outcome.rawValue)
+        return parts.joined(separator: " ")
+    }
 }
 
 private extension Locale.Weekday {

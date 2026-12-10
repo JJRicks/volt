@@ -208,7 +208,8 @@ private struct OverlayContent: View {
             }
             // An offer made out of sight waits (ten minutes) for Volt to come back; its ~8 s start then.
             if parts != .messages, let offer = rides.undoOffer, offer.onScreen {
-                UndoBar(offer: offer, remainingMs: rides.undoBarRemainingMs(), top: top, undo: { rides.undo(offer.rideId) },
+                UndoBar(offer: offer, remainingMs: rides.undoBarRemainingMs(), top: top, now: { rides.clock.nowMs },
+                        undo: { shownMs in rides.undoTapped(offer.rideId, shownMs: shownMs) },
                         expired: { rides.undoExpired(offer.rideId) })
             }
         }
@@ -267,13 +268,20 @@ enum ShortRideUndoMotion {
 }
 
 /// ShortRideUndoBar: the words (14) and Undo in a raised, outlined 16-corner bar at least 56 high, sliding up from the
-/// foot, or down from the top in riding mode.
+/// foot, or down from the top in riding mode. Its Undo ignores taps for ShortRideUndoGuard's 500 ms after the bar
+/// appears (touch, VoiceOver and keys all arrive as the button's action; RideController.undoTapped).
 private struct UndoBar: View {
     let offer: RideController.UndoOffer
     let remainingMs: Int64
     let top: Bool
-    let undo: () -> Void
+    /// The rides' clock (ms): when this bar appeared.
+    let now: () -> Int64
+    /// Undo tapped, with when this bar appeared.
+    let undo: (Int64) -> Void
     let expired: () -> Void
+    /// When this bar appeared (the rides' clock): the tap guard counts from here, or from its offer's start if later.
+    /// Until it is stamped every tap counts as one on the arriving bar.
+    @State private var appearedMs: Int64 = .max
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -281,7 +289,7 @@ private struct UndoBar: View {
             Text(L.rideNotSavedShort).font(VoltTypeSpec(.regular, 14, .body).font).foregroundStyle(VoltPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(L.undo, action: undo)
+            Button(L.undo) { undo(appearedMs) }
                 .font(VoltType.button.font).foregroundStyle(VoltPalette.text)
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
@@ -293,6 +301,7 @@ private struct UndoBar: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
         .transition(ShortRideUndoMotion.transition(top: top, reduce: reduceMotion))
         .accessibilityIdentifier("short_ride_undo")
+        .onAppear { appearedMs = now() }
         .task(id: offer) {
             UIAccessibility.post(notification: .announcement, argument: L.rideNotSavedShort)
             try? await Task.sleep(nanoseconds: UInt64(max(0, remainingMs)) * 1_000_000)

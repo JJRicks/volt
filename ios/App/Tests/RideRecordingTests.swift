@@ -295,6 +295,105 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(model.rides.rides.map(\.id), [offer.rideId])
     }
 
+    /// The tap guard (owner, Dec 10 2026): the bar slid in under rapid Lock taps and kept a 25 s ride. A tap inside 500 ms
+    /// of the bar appearing is ignored (the bar and its offer stay, nothing is listed); a tap after it restores the ride
+    /// and says "Ride kept"; each one is noted in the hold trace (ShortRideUndoGuard).
+    func testTheUndoBarIgnoresTapsInsideTheGuardAndSaysRideKeptAfter() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 5, speedTenths: 0)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        let offer = try XCTUnwrap(model.rides.undoOffer)
+        let shown = clock.nowMs
+        clock.advance(120)
+        XCTAssertFalse(model.rides.undoTapped(offer.rideId, shownMs: shown), "a tap 120 ms after the bar appeared")
+        XCTAssertEqual(model.rides.undoOffer, offer, "the bar and its offer stay")
+        XCTAssertTrue(try savedRides().isEmpty, "nothing kept")
+        XCTAssertNil(model.rides.message, "no Ride kept")
+        XCTAssertTrue(model.rides.holdTrace.last?.hasSuffix(" bar+120ms inside guard: ignored") == true, "\(model.rides.holdTrace)")
+        clock.advance(379)
+        XCTAssertFalse(model.rides.undoTapped(offer.rideId, shownMs: shown), "499 ms: still inside")
+        clock.advance(1)
+        XCTAssertTrue(model.rides.undoTapped(offer.rideId, shownMs: shown), "500 ms: a deliberate Undo")
+        XCTAssertEqual(model.rides.message?.text, L.rideKept)
+        XCTAssertEqual(model.rides.message?.long, true, "Android's LENGTH_LONG toast")
+        settle { !self.model.rides.rides.isEmpty }
+        XCTAssertNil(model.rides.undoOffer)
+        XCTAssertEqual(try savedRides().map(\.id), [offer.rideId])
+        XCTAssertEqual(L.rideKept, "Ride kept")
+        XCTAssertTrue(model.rides.holdTrace.last?.hasSuffix(" bar+500ms outside guard: restored") == true, "\(model.rides.holdTrace)")
+        // The bar is gone: a late tap on it (leaving) takes nothing and notes nothing.
+        let trace = model.rides.holdTrace
+        XCTAssertFalse(model.rides.undoTapped(offer.rideId, shownMs: shown))
+        XCTAssertEqual(model.rides.holdTrace, trace)
+    }
+
+    /// The guard counts from the later of the bar's appearance and its offer's start: a bar that appears again (riding
+    /// mode opened over it) or an offer that starts again on return (out of sight, then back) gets a fresh guard.
+    func testTheUndoGuardRestartsWhenTheBarAppearsAgainOrItsOfferRestarts() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 5, speedTenths: 0)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        let offer = try XCTUnwrap(model.rides.undoOffer)
+        clock.advance(3_000)
+        XCTAssertFalse(model.rides.undoTapped(offer.rideId, shownMs: clock.nowMs - 100), "a bar that appeared again 100 ms ago")
+        XCTAssertFalse(model.rides.undoTapped(offer.rideId, shownMs: .max), "a bar not yet stamped")
+        model.appVisible(false)
+        clock.advance(1_000)
+        XCTAssertFalse(model.rides.undoTapped(offer.rideId, shownMs: 0), "out of sight: no bar to tap")
+        model.appVisible(true)
+        clock.advance(200)
+        let back = try XCTUnwrap(model.rides.undoOffer)
+        XCTAssertFalse(model.rides.undoTapped(back.rideId, shownMs: 0), "back on screen 200 ms ago: the offer restarted, so inside")
+        XCTAssertTrue(try savedRides().isEmpty)
+        clock.advance(300)
+        XCTAssertTrue(model.rides.undoTapped(back.rideId, shownMs: 0))
+        settle { !self.model.rides.rides.isEmpty }
+        XCTAssertEqual(try savedRides().map(\.id), [offer.rideId])
+    }
+
+    /// A second short ride replacing the offer: the first ride's bar is gone, so a tap for it takes nothing; the new
+    /// bar's guard starts with its offer.
+    func testAReplacedUndoOfferTakesNoTapAndTheNewOneIsGuarded() throws {
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 5, speedTenths: 0)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        let first = try XCTUnwrap(model.rides.undoOffer)
+        clock.advance(1_000)
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 5, speedTenths: 0)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        let second = try XCTUnwrap(model.rides.undoOffer)
+        XCTAssertNotEqual(second.rideId, first.rideId)
+        XCTAssertFalse(model.rides.undoTapped(first.rideId, shownMs: 0), "the replaced bar takes nothing")
+        XCTAssertFalse(model.rides.undoTapped(second.rideId, shownMs: 0), "the new bar: its offer just started")
+        XCTAssertTrue(try savedRides().isEmpty, "neither ride kept")
+        clock.advance(ShortRideUndoGuard.guardMs)
+        XCTAssertTrue(model.rides.undoTapped(second.rideId, shownMs: 0))
+        settle { !self.model.rides.rides.isEmpty }
+        XCTAssertEqual(try savedRides().map(\.id), [second.rideId], "only the ride the rider chose")
+    }
+
+    /// ShortRideUndoGuard's notes, as ShortRideUndoGuardTest (Java) pins them.
+    func testTheUndoNotesMatchAndroid() {
+        XCTAssertEqual(ShortRideUndoGuard.guardMs, 500)
+        XCTAssertFalse(ShortRideUndoGuard.accepts(499)); XCTAssertTrue(ShortRideUndoGuard.accepts(500)); XCTAssertFalse(ShortRideUndoGuard.accepts(-1))
+        XCTAssertEqual(ShortRideUndoGuard.note(wallMs: 1765400000000, sinceShownMs: 120, outcome: .ignored),
+                       "undo wall=1765400000000 bar+120ms inside guard: ignored")
+        XCTAssertEqual(ShortRideUndoGuard.note(wallMs: 1765400000000, sinceShownMs: 2300, outcome: .restored),
+                       "undo wall=1765400000000 bar+2300ms outside guard: restored")
+        XCTAssertEqual(ShortRideUndoGuard.note(wallMs: 1765400000000, sinceShownMs: 500, outcome: .missing),
+                       "undo wall=1765400000000 bar+500ms outside guard: missing")
+        XCTAssertEqual(ShortRideUndoGuard.note(wallMs: 1765400000000, sinceShownMs: -1, outcome: .restored),
+                       "undo wall=1765400000000 notice: restored")
+    }
+
     // MARK: automatic ends
 
     func testNoMotionForTenMinutesEndsTheRide() throws {
