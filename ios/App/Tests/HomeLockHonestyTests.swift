@@ -260,6 +260,266 @@ final class HomeLockHonestyTests: XCTestCase {
 
     /// #1066 F03 renders: quick actions waiting (the spinner) on on-state circles (Lock locked, Cruise on) and off-state ones
     /// (Lock unlocked, Lights), dark and light. hl-quick-pending-<scheme>.png
+    // MARK: P54 R1a: what VoiceOver hears while a change waits (Android's LockWaitLook.hint)
+
+    /// A Home tap held (unsent): the switch says the confirmed state and that a double-tap cancels it ("Electronic lock,
+    /// locked. Double-tap to cancel unlocking"), Updating as its value, and a double-tap takes it back. Once it has gone
+    /// out: "… Waiting for the scooter to unlock", and no tap is offered (the queue refuses it). The readback brings the
+    /// usual words and hint. Disabled (Widgets edit mode), never the cancel or the wait. Both directions.
+    func testTheLockSwitchSaysWhatADoubleTapDoesWhileAChangeWaits() throws {
+        let (c, clock) = simulation()
+        let scooter = try XCTUnwrap(c.simulationScene?.scooter)
+        scooter.writeDelayMs = 1_000
+        var bar = c.homeLockBar
+        XCTAssertEqual(bar.state, .locked)
+        XCTAssertEqual(bar.waitHint, .none)
+        XCTAssertEqual(bar.spokenLabel(enabled: true), ControlsText.lockSwitchLocked, "idle: the state")
+        XCTAssertEqual(bar.accessibilityHint, ControlsText.lockActionUnlock)
+
+        guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
+        c.homeLockTap(false)
+        XCTAssertTrue(c.homeLockQueue.waiting)
+        XCTAssertFalse(c.homeLockQueue.isSent)
+        bar = c.homeLockBar
+        XCTAssertEqual(bar.waitHint, .cancel)
+        XCTAssertEqual(bar.spokenLabel(enabled: true), "Electronic lock, locked. Double-tap to cancel unlocking")
+        XCTAssertEqual(bar.spokenLabel(enabled: false), ControlsText.lockSwitchLocked, "disabled: never the cancel")
+        XCTAssertNil(bar.accessibilityHint, "the sentence says it; no second hint")
+        XCTAssertEqual(LockBarGesture.tap(bar), true, "a double-tap asks for the confirmed side: the take-back")
+
+        for _ in 0..<20 where lockFrames(c) == 0 { clock.advance(250) }
+        XCTAssertEqual(lockFrames(c), 1, "sent once")
+        XCTAssertTrue(c.controls.lock.pending)
+        bar = c.homeLockBar
+        XCTAssertEqual(bar.waitHint, .sent)
+        XCTAssertEqual(bar.spokenLabel(enabled: true), "Electronic lock, locked. Waiting for the scooter to unlock")
+        XCTAssertEqual(bar.spokenLabel(enabled: false), ControlsText.lockSwitchLocked, "disabled: never the wait")
+        XCTAssertNil(LockBarGesture.tap(bar), "gone out: a tap does nothing until the readback")
+        XCTAssertNil(bar.accessibilityHint)
+
+        for _ in 0..<20 where c.controls.lock.pending { clock.advance(250) }
+        bar = c.homeLockBar
+        XCTAssertEqual(bar.state, .unlocked)
+        XCTAssertEqual(bar.waitHint, .none)
+        XCTAssertEqual(bar.spokenLabel(enabled: true), ControlsText.lockSwitchUnlocked)
+        XCTAssertEqual(bar.accessibilityHint, ControlsText.lockActionLock)
+
+        // The other way, sent at once (nothing ahead of it): the wait.
+        clock.advance(4_000)
+        c.homeLockTap(true)
+        for _ in 0..<20 where lockFrames(c) < 2 { clock.advance(100) }
+        XCTAssertEqual(lockFrames(c), 2)
+        bar = c.homeLockBar
+        XCTAssertEqual(bar.waitHint, .sent)
+        XCTAssertEqual(bar.spokenLabel(enabled: true), "Electronic lock, unlocked. Waiting for the scooter to lock")
+        // Security's bar (the scooter's own, a direct send) says the same.
+        XCTAssertEqual(c.controls.lock.waitHint, .sent)
+        for _ in 0..<20 where c.controls.lock.pending { clock.advance(250) }
+        XCTAssertEqual(c.homeLockBar.waitHint, .none)
+        XCTAssertEqual(lockFrames(c), 2)
+    }
+
+    /// The held unlocked side too: "Electronic lock, unlocked. Double-tap to cancel locking".
+    func testAHeldLockFromUnlockedOffersTheCancel() throws {
+        let (c, clock) = simulation()
+        c.homeLockTap(false)
+        for _ in 0..<20 where c.controls.lock.pending || c.homeLockQueue.waiting { clock.advance(250) }
+        XCTAssertEqual(c.controls.lock.state, .unlocked)
+        clock.advance(4_000)
+        guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
+        c.homeLockTap(true)
+        XCTAssertTrue(c.homeLockQueue.waiting)
+        let bar = c.homeLockBar
+        XCTAssertEqual(bar.waitHint, .cancel)
+        XCTAssertEqual(bar.spokenLabel(enabled: true), "Electronic lock, unlocked. Double-tap to cancel locking")
+        XCTAssertEqual(LockBarGesture.tap(bar), false)
+    }
+
+    /// #1068: with no live link a waiting change's state is the last known one, never said as current: the switch says
+    /// "Last known lock state: locked. Reconnect to verify." with no cancel or wait, and the quick action and Setting tile
+    /// "Last known: Locked, Updating". With no state at all, no take-back is offered (the queue would refuse it).
+    func testAWaitWithNoLiveLinkIsSaidAsTheLastKnownState() throws {
+        let (c, _) = simulation()
+        c.close()
+        let stale = c.controls.lock
+        XCTAssertFalse(stale.live)
+        XCTAssertEqual(stale.state, .locked, "the last known state")
+        let waiting = stale.holding(false)
+        XCTAssertTrue(waiting.pending)
+        XCTAssertEqual(waiting.waitHint, .none)
+        XCTAssertEqual(waiting.spokenLabel(enabled: true), ControlsText.lockLastKnownFullLocked)
+        XCTAssertEqual(SettingTileWords.lockWaitingSpoken(waiting), "Last known: Locked, Updating")
+        let unknown = ControlPanel.Snapshot.empty.lock.holding(true)
+        XCTAssertNil(unknown.target, "no confirmed state: no take-back drawn")
+        XCTAssertNil(LockBarGesture.tap(unknown))
+        XCTAssertEqual(unknown.waitHint, .none)
+        XCTAssertEqual(unknown.spokenLabel(enabled: true), ControlsText.lockSwitchUnavailable)
+        XCTAssertEqual(SettingTileWords.lockWaitingSpoken(unknown), L.noReading + ", Updating", "the dash, never a guessed state")
+    }
+
+    /// What VoiceOver reads from the hosted switch (the SwiftUI accessibility tree VoiceOver walks), on Clean's compact
+    /// bar and the full switch: an unsent hold offers the cancel, a sent one the wait, both with Updating as the value
+    /// and no second hint; disabled (Widgets edit mode), the plain state; idle, the state with its action.
+    @MainActor func testVoiceOverReadsTheWaitFromTheHostedSwitch() throws {
+        let (c, clock) = simulation()
+        try XCTUnwrap(c.simulationScene?.scooter).writeDelayMs = 1_000
+        let idle = c.homeLockBar
+        guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
+        c.homeLockTap(false)
+        let held = c.homeLockBar
+        for _ in 0..<20 where lockFrames(c) == 0 { clock.advance(250) }
+        let sent = c.homeLockBar
+        XCTAssertEqual(held.waitHint, .cancel)
+        XCTAssertEqual(sent.waitHint, .sent)
+        let cancel = "Electronic lock, locked. Double-tap to cancel unlocking"
+        let wait = "Electronic lock, locked. Waiting for the scooter to unlock"
+        let cases: [(ControlPanel.LockBar, Bool, Bool, String, String, String)] = [
+            (idle, true, true, ControlsText.lockSwitchLocked, "", ControlsText.lockActionUnlock),
+            (held, true, true, cancel, "Updating", ""),
+            (held, false, true, cancel, "Updating", ""),
+            (sent, true, true, wait, "Updating", ""),
+            (sent, false, true, wait, "Updating", ""),
+            (held, false, false, ControlsText.lockSwitchLocked, "Updating", ""),
+            (sent, true, false, ControlsText.lockSwitchLocked, "Updating", ""),
+        ]
+        for (bar, compact, enabled, label, value, hint) in cases {
+            let read = try XCTUnwrap(hostedLock(bar, compact: compact, enabled: enabled), "the switch's element")
+            let what = "compact \(compact), enabled \(enabled), \(bar.waitHint)"
+            XCTAssertEqual(read.label, label, what)
+            XCTAssertEqual(read.value, value, what)
+            XCTAssertEqual(read.hint, hint, what)
+        }
+    }
+
+    /// The lock switch hosted in a window, as VoiceOver reads it: its element's label, value and hint.
+    @MainActor private func hostedLock(_ bar: ControlPanel.LockBar, compact: Bool, enabled: Bool) -> (label: String, value: String, hint: String)? {
+        let view = LockBarView(bar: bar, connect: nil, toggle: { _ in }, compact: compact).disabled(!enabled).padding(16)
+        let host = UIHostingController(rootView: view)
+        let window = PageHeaderRenderTests.sceneWindow(width: 375, height: 200)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        return withAccessibility {
+            let end = Date().addingTimeInterval(0.5)
+            while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            let found = elements(window).filter { $0.isAccessibilityElement && ($0.accessibilityLabel ?? "").hasPrefix("Electronic lock") }
+            guard found.count == 1, let e = found.first else { return nil }
+            return (e.accessibilityLabel ?? "", e.accessibilityValue ?? "", e.accessibilityHint ?? "")
+        }
+    }
+
+    /// Every accessibility element under `root`, depth first (CompareChooserTests' walk).
+    private func elements(_ root: NSObject, depth: Int = 0) -> [NSObject] {
+        guard depth < 60 else { return [] }
+        var out: [NSObject] = [root]
+        if let list = root.accessibilityElements as? [NSObject] {
+            for e in list where e !== root { out += elements(e, depth: depth + 1) }
+        } else if let view = root as? UIView {
+            for s in view.subviews { out += elements(s, depth: depth + 1) }
+        }
+        return out
+    }
+
+    /// The app's accessibility on for the body (as VoiceOver turns it on), so SwiftUI builds its tree.
+    private func withAccessibility<T>(_ body: () throws -> T) rethrows -> T {
+        typealias Set = @convention(c) (UInt8) -> Void
+        typealias Get = @convention(c) () -> UInt8
+        guard let lib = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW),
+              let setter = dlsym(lib, "_AXSApplicationAccessibilitySetEnabled"),
+              let getter = dlsym(lib, "_AXSApplicationAccessibilityEnabled") else { return try body() }
+        let set = unsafeBitCast(setter, to: Set.self)
+        let was: UInt8 = unsafeBitCast(getter, to: Get.self)()
+        set(1)
+        defer { set(was) }
+        return try body()
+    }
+
+    /// P54 R1a renders (RENDER_DIR): Clean Home's bar, the Widgets lock card and Security's switch while Unlock waits
+    /// (Updating…, the confirmed colours) and confirmed, at 375 and 393 pt, default / xxxLarge / AX5, light and dark; and
+    /// the full switch's speed trail behind its knob mid-settle (the trail seeded 30 ms back at the other end).
+    @MainActor func testTheR1aLockRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let out = URL(fileURLWithPath: dir)
+        let (c, clock) = simulation()
+        let scooter = try XCTUnwrap(c.simulationScene?.scooter)
+        let sizes: [(DynamicTypeSize, UIContentSizeCategory, String)] = [(.large, .large, "default"),
+            (.xxxLarge, .extraExtraExtraLarge, "xxxl"), (.accessibility5, .accessibilityExtraExtraExtraLarge, "ax5")]
+        func shoot(_ state: String) throws {
+            for width: CGFloat in [375, 393] {
+                for scheme in [ColorScheme.light, .dark] {
+                    for (type, category, tag) in sizes {
+                        let name = "r1a-\(state)-w\(Int(width))-\(scheme == .dark ? "dark" : "light")-\(tag)"
+                        let bar = c.homeLockBar
+                        let page = VStack(alignment: .leading, spacing: 16) {
+                            LockBarView(bar: bar, connect: nil, toggle: { _ in }, compact: true)
+                            LockCardHarness(connection: c)
+                        }
+                        .padding(.top, 16)
+                        .background(VoltPalette.background)
+                        .environment(\.dynamicTypeSize, type)
+                        try write(draw(page, width: width, height: type.isAccessibilitySize ? 900 : 560, scheme: scheme, category: category),
+                                  out, name)
+                    }
+                }
+            }
+        }
+        scooter.acknowledgesChanges = false
+        c.homeLockTap(false)
+        XCTAssertTrue(c.homeLockBar.pending)
+        try shoot("waiting")
+        for _ in 0..<80 where c.controls.lock.pending { clock.advance(250) }
+        scooter.acknowledgesChanges = true
+        for _ in 0..<40 where c.phase != .ready || c.controls.busy { clock.advance(500) }
+        clock.advance(4_000)
+        c.homeLockTap(false)
+        for _ in 0..<40 where c.homeLockQueue.waiting || c.controls.lock.pending { clock.advance(250) }
+        XCTAssertEqual(c.controls.lock.state, .unlocked)
+        try shoot("confirmed")
+        // The trail: the knob settling from the unlocked end to the locked one, 30 ms in.
+        for scheme in [ColorScheme.light, .dark] {
+            for (locked, tag) in [(true, "tolocked"), (false, "tounlocked")] {
+                let geometry = LockSliderGeometry(width: 343, height: 58, maximumDiameter: 58, inset: 5)
+                let box = LockTrailBox()
+                box.nowMs = { 10_000 }
+                box.trail.record(locked ? 0 : 1, 10_000 - 30)
+                let fill: Color = locked ? (scheme == .dark ? .white : VoltPalette.text) : VoltPalette.accent
+                let thumb = ZStack(alignment: .leading) {
+                    Capsule().fill(VoltPalette.surface)
+                    Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1)
+                    FullLockThumb(geometry: geometry, position: locked ? 0.75 : 0.25, size: CGSize(width: 343, height: 58), available: true,
+                                  ink: fill, trail: box, motion: true, knob: Circle().fill(fill))
+                }
+                .frame(width: 343, height: 58)
+                .padding(16)
+                .background(VoltPalette.background)
+                try write(draw(thumb, width: 375, height: 120, scheme: scheme, category: .large), out,
+                          "r1a-trail-\(tag)-\(scheme == .dark ? "dark" : "light")")
+            }
+        }
+    }
+
+    @MainActor private func draw<V: View>(_ view: V, width: CGFloat, height: CGFloat, scheme: ColorScheme, category: UIContentSizeCategory) -> UIImage {
+        let host = UIHostingController(rootView: view)
+        host.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        host.traitOverrides.preferredContentSizeCategory = category
+        let window = PageHeaderRenderTests.sceneWindow(width: width, height: height)
+        window.overrideUserInterfaceStyle = host.overrideUserInterfaceStyle
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        let end = Date().addingTimeInterval(0.3)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        window.isHidden = true
+        window.rootViewController = nil
+        return image
+    }
+
     @MainActor func testTheQuickActionSpinnerRenders() throws {
         guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
         let out = URL(fileURLWithPath: dir)

@@ -122,6 +122,14 @@ public enum ControlsText {
     public static var lockSwitchLocked: String { TextCatalog.string("ios_lock_switch_locked") }
     public static var lockSwitchUnlocked: String { TextCatalog.string("ios_lock_switch_unlocked") }
     public static var lockSwitchUnavailable: String { TextCatalog.string("main_lock_switch_unavailable") }
+    /// While a change waits (LockWaitLook.Hint): main_lock_switch_{locked,unlocked}_cancel, "Electronic lock, locked.
+    /// Double-tap to cancel unlocking" (an unsent tap), and _sent, "… Waiting for the scooter to unlock" (gone out).
+    public static func lockSwitchCancel(confirmedLocked: Bool) -> String {
+        TextCatalog.string(confirmedLocked ? "main_lock_switch_locked_cancel" : "main_lock_switch_unlocked_cancel")
+    }
+    public static func lockSwitchSent(confirmedLocked: Bool) -> String {
+        TextCatalog.string(confirmedLocked ? "main_lock_switch_locked_sent" : "main_lock_switch_unlocked_sent")
+    }
     /// MainActivity's lock description while not ready: a known state is the last known one, to verify by reconnecting
     /// (main_lock_last_known_full_*); none is "Lock state unknown" on Clean's compact row, else "Lock state unverified".
     public static var lockLastKnownFullLocked: String { TextCatalog.string("main_lock_last_known_full_locked") }
