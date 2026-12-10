@@ -742,17 +742,11 @@ public final class RevealMotionValidation extends ValidationInstrumentation {
                 () -> main(() -> nightChoice(2)), () -> main(() -> nightChoice(0)));
     }
 
-    /** Taps a Night vision choice (Off, On, Scheduled): the page's third selector, after brightness and rotation. */
+    /** Taps a Night vision choice (Off, On, Scheduled), found by its tag (not its position: 2.0.9 added Volume buttons above it). */
     private void nightChoice(int choice) {
-        List<View> selectors = new ArrayList<>();
-        collect((View) field(part("HubRidingSettings"), "view"), "SegmentedSelector", selectors);
-        require(selectors.size() >= 3, "Ride › Riding mode has " + selectors.size() + " selectors");
-        ((View) ((List<?>) field(field(selectors.get(2), "track"), "choices")).get(choice)).performClick();
-    }
-
-    private static void collect(View view, String simpleName, List<View> out) {
-        if (view.getClass().getSimpleName().equals(simpleName)) { out.add(view); return; }
-        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) collect(((ViewGroup) view).getChildAt(i), simpleName, out);
+        View selector = ((View) field(part("HubRidingSettings"), "view")).findViewWithTag("preference-selector-riding_night_vision");
+        require(selector != null, "Ride › Riding mode has no Night vision selector");
+        ((View) ((List<?>) field(field(selector, "track"), "choices")).get(choice)).performClick();
     }
 
     /** The open page's screen of this class: the page itself, or one of a stacked page's parts. */
