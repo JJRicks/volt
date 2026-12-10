@@ -3380,6 +3380,26 @@ public final class ScooterService extends Service {
         cancelNotice(UNDO_NOTICE);return true;
     }
     /**
+     * The bar's Undo, tapped sinceShownMs after the bar appeared (owner, Dec 10 2026): a touch or key inside
+     * ShortRideUndoGuard's guard is ignored; after it, or from an accessibility service (assistive, #1080 F01), the ride
+     * comes back (undoShortRide). Either way it is noted in the hold trace. True when the ride is back.
+     */
+    public boolean undoFromBar(String id,long sinceShownMs,boolean assistive){
+        if(!ShortRideUndoGuard.accepts(sinceShownMs,assistive)){traceUndo(sinceShownMs,false,ShortRideUndoGuard.Outcome.IGNORED);return false;}
+        boolean back=undoShortRide(id);
+        traceUndo(sinceShownMs,assistive,back?ShortRideUndoGuard.Outcome.RESTORED:ShortRideUndoGuard.Outcome.MISSING);
+        return back;
+    }
+    /** The hold trace: the last ShortRideUndoGuard.TRACE_SIZE Undo notes, oldest first (diagnostics; also in logcat). */
+    private final java.util.ArrayDeque<String> undoTrace=new java.util.ArrayDeque<>();
+    public java.util.List<String> undoTrace(){synchronized(undoTrace){return new java.util.ArrayList<>(undoTrace);}}
+    /** Notes a bar Undo in the hold trace, sinceShownMs after the bar appeared. The notice's Undo isn't traced. */
+    private void traceUndo(long sinceShownMs,boolean assistive,ShortRideUndoGuard.Outcome outcome){
+        String note=ShortRideUndoGuard.note(System.currentTimeMillis(),sinceShownMs,assistive,outcome);
+        synchronized(undoTrace){undoTrace.addLast(note);while(undoTrace.size()>ShortRideUndoGuard.TRACE_SIZE)undoTrace.removeFirst();}
+        android.util.Log.i(ShortRideUndoGuard.class.getSimpleName(),note);
+    }
+    /**
      * Undo (the bar's button or the notice's action): brings a held ride back as if it had been kept, its phone files with it,
      * and takes its message away. A ride no longer held (past the day, or already back) changes nothing. Main thread.
      */

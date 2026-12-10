@@ -91,7 +91,7 @@ final class RidesArea: VoltArea {
             model.rides.open()
             router.path = [.ride, .recording]
         }
-        r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" || $0.hasPrefix("riding-undo")
+        r.scene(where: { ($0.hasPrefix("rides-") && $0 != "rides-all") || $0 == "home-recording" || $0 == "home-undo" || $0 == "home-undo-kept" || $0.hasPrefix("riding-undo")
                          || $0 == "phone-sensors-recording" || $0 == "home-just-back" || $0.hasPrefix("home-fade-") },
                 savedScooters: true, options: { screen in
             try? FileManager.default.removeItem(at: ridesRoot)
@@ -123,20 +123,23 @@ final class RidesArea: VoltArea {
             let pushes = Timer(timeInterval: 1, repeats: true) { _ in
                 odometer += 1
                 // Home's recording moment: a speed that changes, so its ribbon draws a line (RecordingFit.trace).
-                let parked = s == "home-undo" || s.hasPrefix("riding-undo") || s == "home-just-back" || s == "home-fade-close" || s == "home-fade-ride"
+                let parked = s == "home-undo" || s == "home-undo-kept" || s.hasPrefix("riding-undo") || s == "home-just-back" || s == "home-fade-close" || s == "home-fade-ride"
                 let speed = parked ? 0 : s == "home-recording" ? Int(184 + 70 * sin(Double(odometer) / 6)) : 184
                 transport?.ride(speedTenths: speed, odometerTenths: odometer)
                 model.rides.linkChanged()
             }
             RunLoop.main.add(pushes, forMode: .common)
             func at(_ seconds: Double, _ work: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work) }
-            let undo = s.hasSuffix("-undo") || s == "riding-undo-night"
+            // …-undo-kept: the bar's Undo tapped after its tap guard, so "Ride kept" shows (owner, Dec 10 2026).
+            let kept = s.hasSuffix("-undo-kept")
+            let undo = s.hasSuffix("-undo") || s == "riding-undo-night" || kept
             if s.hasPrefix("rides-recording") || s == "home-recording" || undo || s == "phone-sensors-recording" { at(1.5) { model.rides.start() } }
             // riding-undo: the too-short ride's Undo bar over riding mode, at the top (ShortRideUndoBar's atTop);
             // riding-undo-night: the same with night vision on (the bar takes riding mode's night look, #801 r1 F06).
             if s == "riding-undo-night" { model.settings.set(NightSchedule.ON, forKey: NightSchedule.MODE_KEY) }
             if s.hasPrefix("riding-undo") { at(2) { RidingHost.shared.open(model) } }
             if undo { at(3) { model.rides.stop() } }
+            if kept { at(4.5) { if let offer = model.rides.undoOffer { model.rides.undoTapped(offer.rideId, shownMs: 0) } } }
             // Home's crossfades (held part way by -voltFadeAt): Just back closed by its X, a ride starting over it, and the
             // recording handing off to its ride's Just back.
             if s == "home-fade-close" {
