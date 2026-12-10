@@ -33,6 +33,8 @@ struct RidingSnapshot: Equatable {
     var connectedTone = true
     var pulses = false
     var warning: String?
+    /// The warning code's reading is stale: its chip dims to 60 % (RidingScreen.showStatus).
+    var warningStale = false
     /// The readings by content id.
     var readings: [String: RidingShown] = [:]
     /// Focus's spots and the other frames' spots, as the layout gives them.
@@ -153,6 +155,17 @@ final class RidingModel: ObservableObject {
     private var chipFits: [String: RidingChipFit] = [:]
     /// Tests: how many fits were worked out (a latched fit is never worked out again).
     private(set) var chipFitsMade = 0
+    /// Focus's choice of the unit line or rows for its chips (RidingChipPlace.Latch), held per size and units until the
+    /// layout changes, as Android rebuilds the head after the menu (#1046 r1 F02), or riding mode is left.
+    private(set) var unitLineLatch = RidingChipPlace.Latch()
+    /// The rider's units ("mi" or "km": RidingScreen.units()).
+    var riderUnits: String { UnitPreferences.units(settings) }
+
+    /// The big number's widest values for Focus's unit line (RidingFocusUnitLine.samples), in the rider's units.
+    func unitLineSamples(_ content: String?) -> [RidingShown] {
+        RidingFocusUnitLine.samples(content, units: riderUnits, tenths: layout.on(RidingLayout.TENTHS),
+                                    temperatureUnit: UnitPreferences.temperature(settings))
+    }
 
     /// A chip's widest values for its content (RidingScreen.samples with chip: true), in the rider's units, temperature
     /// unit, clock and this scooter's drive modes.
@@ -182,6 +195,17 @@ final class RidingModel: ObservableObject {
         pumpLock()
     }
 
+    /// Riding mode's haptics (VoltHaptics, main-actor): played at once on the main thread, else queued there.
+    static func haptic(_ play: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread { MainActor.assumeIsolated { play() } } else { Task { @MainActor in play() } }
+    }
+
+    /// A stopped Lock tap refused or put back: its words, and Android's reject buzz (Haptics.reject).
+    private func refuse(_ words: String?) {
+        lockNote = words
+        RidingModel.haptic { VoltHaptics.reject() }
+    }
+
     /// One look at a waiting tap: each refresh, and at once after a tap.
     private func pumpLock() {
         guard !closed, lockQueue.waiting, let app, let c = app.connection else { return }
@@ -192,10 +216,10 @@ final class RidingModel: ObservableObject {
         let s = c.session
         let still = lockStill(s, now: now)
         if ready {
-            if lockQueue.stoppedGateClosed(stopped: snapshot.stoppedShown, moving) == .revert { lockNote = lockQueue.takeFailure(); return }
+            if lockQueue.stoppedGateClosed(stopped: snapshot.stoppedShown, moving) == .revert { refuse(lockQueue.takeFailure()); return }
             switch lockQueue.untilStill(now: now, still: still, moving) {
             case .hold: return
-            case .revert: lockNote = lockQueue.takeFailure(); return
+            case .revert: refuse(lockQueue.takeFailure()); return
             default: break
             }
         }
@@ -203,7 +227,7 @@ final class RidingModel: ObservableObject {
         // The gate every write passes, judged as if the scooter were idle (BleController.decisionOnceIdle): behind another
         // setting's write the tap waits for it; a real refusal behind it is given at once (MainActivity.pumpLockQueue).
         let gate = lockGate(s)
-        if gate.gate == .refuse && gate.otherWrite && lockQueue.reject(gate.why) == .revert { lockNote = lockQueue.takeFailure(); return }
+        if gate.gate == .refuse && gate.otherWrite && lockQueue.reject(gate.why) == .revert { refuse(lockQueue.takeFailure()); return }
         // Behind range following's write (iPhone only, #878 r1): the tap waits for that write's end, its change timeout at
         // the latest, on this clock.
         let holdUntil = s?.automaticWriteEndsMs.map { $0 - c.nowMs + now }
@@ -214,18 +238,22 @@ final class RidingModel: ObservableObject {
             lockQueue.sent()
             let request = c.lock(target)
             switch request {
-            case .refused(_, let words), .invalid(let words): lockQueue.sending(false); lockQueue.refused(); lockNote = words; return
+            case .refused(_, let words), .invalid(let words): lockQueue.sending(false); lockQueue.refused(); refuse(words); return
             default: break
             }
             // A riding-mode tap stays held to the complete stop until its frame goes out: a read in flight can leave it
             // queued past this point (MainActivity.pumpLockQueue's holdUnsent).
             if lockQueue.stoppedOnly {
-                s?.holdUnsent("lock", condition: { [weak self, weak s] in self?.lockStill(s, now: self?.clock.nowMs ?? 0) ?? false },
-                              closed: { [weak self] in self?.stoppedLockCancelled() })
+                // Only while riding mode is open (#1046 r1 F04): the exit's fade keeps this model drawn for 220 ms, but a tap
+                // the rider left behind by leaving never goes out, as on main, where the left model was already gone.
+                s?.holdUnsent("lock", condition: { [weak self, weak s] in
+                    guard let self, !self.closed else { return false }
+                    return self.lockStill(s, now: self.clock.nowMs)
+                }, closed: { [weak self] in self?.stoppedLockCancelled() })
             }
             lockQueue.sending(false)
         case .revert:
-            lockNote = lockQueue.takeFailure()
+            refuse(lockQueue.takeFailure())
         default:
             break
         }
@@ -266,8 +294,10 @@ final class RidingModel: ObservableObject {
     /// A stopped-only tap whose frame hadn't left the phone when the scooter started moving: nothing went out, the bar
     /// goes back with the moving words (MainActivity.stoppedLockCancelled).
     private func stoppedLockCancelled() {
+        // Riding mode already left: nothing went out and nothing is said or buzzed here (main's left model was gone).
+        guard !closed else { return }
         lockQueue.refused()
-        lockNote = CapabilityResolver.text(.moving)
+        refuse(CapabilityResolver.text(.moving))
         objectWillChange.send()
     }
 
@@ -542,6 +572,8 @@ final class RidingModel: ObservableObject {
         session.values.followSimulation(simulating) { [config] in config.powerScale() }
         session.feed(metrics, nowMs: now, charging: charging, units: units, tenths: layout.on(RidingLayout.TENTHS))
         if session.values.takeScaleChanged() { config.save(session.values.scale) }
+        // The battery dropped into amber or red: a tick (RidingScreen.refresh's takeBandDrop).
+        if session.takeBandDrop() { RidingModel.haptic { VoltHaptics.tick() } }
 
         var next = RidingSnapshot()
         next.nowMs = now
@@ -610,7 +642,11 @@ final class RidingModel: ObservableObject {
         if let held = RidingModel.nightAmountOverride { next.nightAmount = held; next.night = held > 0 }
         #endif
         // OLED care.
+        #if DEBUG
+        let offset = RidingModel.driftOverride ?? RidingBurnIn.offsetDp(now - session.openedMs)
+        #else
         let offset = RidingBurnIn.offsetDp(now - session.openedMs)
+        #endif
         next.driftX = offset.x; next.driftY = offset.y
         next.chromeAlpha = RidingBurnIn.chromeAlpha(now - session.openedMs)
         // The phone: brightness (night dims it), awake while riding mode shows, the rotation setting.
@@ -755,6 +791,7 @@ final class RidingModel: ObservableObject {
         }
         if let code = session.values.reading("warning_code", now), RidingValues.round(code.value) > 0 {
             n.warning = String(RidingValues.round(code.value))
+            n.warningStale = code.stale
         }
     }
 
@@ -1010,6 +1047,7 @@ final class RidingModel: ObservableObject {
     func toggleNight() {
         guard !closed else { return }
         override = NightSchedule.tap(nightState, shown: snapshot.night)
+        RidingModel.haptic { VoltHaptics.tick() }
         refresh()
     }
 
@@ -1024,6 +1062,7 @@ final class RidingModel: ObservableObject {
                                                showingStop: snapshot.recording)
         switch action {
         case RidingFrames.START:
+            RidingModel.haptic { VoltHaptics.tick() }
             // Home's Record (RidePageContent.recordTapped): GPS route's location ask first when never asked, then the
             // notifications prompt from this tap and the Live Activity once the ride is recording.
             let rides = app.rides
@@ -1042,6 +1081,8 @@ final class RidingModel: ObservableObject {
     /// The brightness slider's − and + (this screen's look only).
     func brightnessStep(_ delta: Int) {
         brightness.step(delta, clock.nowMs)
+        // Each step ticks (RidingDisplay.changed).
+        RidingModel.haptic { VoltHaptics.tick() }
         refresh()
     }
 
@@ -1106,6 +1147,7 @@ final class RidingModel: ObservableObject {
             config.save(edited)
             layout = edited
             chipFits = [:]
+            unitLineLatch = RidingChipPlace.Latch()
             refresh()
         }
     }
@@ -1117,6 +1159,7 @@ final class RidingModel: ObservableObject {
         config.save(edited)
         layout = config.layout()
         chipFits = [:]
+        unitLineLatch = RidingChipPlace.Latch()
         refresh()
     }
 
@@ -1131,6 +1174,8 @@ final class RidingModel: ObservableObject {
     }
     /// Renders only: night vision held part way through its fade (-VoltRidingNightAmount).
     nonisolated(unsafe) static var nightAmountOverride: Float?
+    /// Tests only: the burn-in drift held at a point of its swing (RidingBurnIn: ±4 pt each way).
+    nonisolated(unsafe) static var driftOverride: (x: Float, y: Float)?
     #endif
     static var reduceMotionOverride: Bool?
     static func reduceMotion() -> Bool {

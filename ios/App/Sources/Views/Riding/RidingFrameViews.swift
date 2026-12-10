@@ -29,6 +29,8 @@ struct RidingCell: View {
     var centered = false
     var unitBelow = false
     var below: String? = nil
+    /// The line under the number keeps its room while `below` is nil (Android's INVISIBLE).
+    var belowRoom = false
     /// Its place in a name group (`ridingNameGroup()`) and its reading's content key; nil: its name decides alone.
     var member: Int? = nil
     var content: String? = nil
@@ -43,8 +45,10 @@ struct RidingCell: View {
             }
             RidingNumber(shown: s, maxSize: maxSize, unitBelow: unitBelow, centered: centered)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let below {
-                RidingLadder(rungs: [below], size: RidingMetrics.labelSize, color: RidingColors.dim)
+            if below != nil || belowRoom {
+                RidingLadder(rungs: [below ?? " "], size: RidingMetrics.labelSize, color: RidingColors.dim)
+                    .opacity(below == nil ? 0 : 1)
+                    .accessibilityHidden(below == nil)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -78,10 +82,14 @@ struct RidingStoppedOver<Content: View>: View {
     @ViewBuilder let content: () -> Content
     private var s: RidingSnapshot { model.snapshot }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The show and hide (RidingStoppedMotion): 220 ms STANDARD, the readout gone by halfway.
+    @State private var motion = RidingDiscMotionState()
+
     var body: some View {
         ZStack {
-            content().opacity(s.stoppedShown ? 0 : 1)
-            if s.stoppedShown {
+            content().modifier(RidingDiscFrame(progress: motion.progress, part: .readout))
+            if motion.present {
                 VStack(alignment: stacked ? .leading : .center, spacing: 6) {
                     if let note = model.lockNote, note != model.app?.connection?.controls.lock.note {
                         RidingLadder(rungs: [note], size: RidingMetrics.labelSize, weight: .medium, color: RidingColors.orange)
@@ -91,23 +99,37 @@ struct RidingStoppedOver<Content: View>: View {
                 .frame(maxWidth: stacked ? CGFloat(RidingFrames.STOPPED_CONTROLS_STACKED_MAX_DP) : nil)
                 .frame(maxWidth: stacked ? .infinity : nil, maxHeight: stacked ? .infinity : nil, alignment: .bottomLeading)
                 .opacity(Double(s.chromeAlpha))
-                .transition(.scale.combined(with: .opacity))
+                // Taps stop the moment they start to hide; a press already down ends there.
+                .allowsHitTesting(s.stoppedShown)
+                .accessibilityHidden(!s.stoppedShown)
             }
         }
-        .animation(RidingModel.reduceMotion() ? nil : .easeInOut(duration: 0.25), value: s.stoppedShown)
+        .onAppear { if s.stoppedShown { follow(true) } }
+        .onChange(of: s.stoppedShown) { _, shown in follow(shown) }
     }
 
-    private var row: some View {
-        HStack(spacing: 16) {
-            lock
-            RidingRecordDisc(model: model)
+    private func follow(_ shown: Bool) {
+        RidingDiscMotionState.follow($motion, shown: shown, reduceMotion: RidingModel.reduceMotionOverride ?? reduceMotion) { [model] in
+            model.snapshot.stoppedShown
         }
     }
+
+    /// Lock and Record side by side, 12 pt apart (stoppedOver's row: Record's 12 dp start margin).
+    private var row: some View {
+        HStack(spacing: 12) {
+            lock
+            RidingRecordDisc(model: model).modifier(RidingDiscFrame(progress: motion.progress, part: .button))
+        }
+    }
+
+    @Environment(\.ridingLockFrame) private var lockFrame
 
     @ViewBuilder private var lock: some View {
         if let connection = model.app?.connection {
             RidingLock(model: model, connection: connection)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { lockWidth?($0) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { lockFrame?($0) }
+                .modifier(RidingDiscFrame(progress: motion.progress, part: .button))
         }
     }
 
@@ -115,25 +137,33 @@ struct RidingStoppedOver<Content: View>: View {
     private var column: some View {
         VStack(alignment: .leading, spacing: 8) {
             lock
-            RidingRecordDisc(model: model)
+            RidingRecordDisc(model: model).modifier(RidingDiscFrame(progress: motion.progress, part: .button))
         }
     }
 }
 
-/// Home's lock control on the stopped controls (StoppedControls' Lock): the same bar, words and waiting state, its taps
-/// through riding mode's stopped-only queue (RidingModel.lockTap).
+/// Home's lock control on the stopped controls (StoppedControls' Lock): Android's compact switch (MainActivity.ridingLock:
+/// 20 pt corners, the state word on the track, the surface fill) in the 56 pt slot, its waiting state, and its taps through
+/// riding mode's stopped-only queue (RidingModel.lockTap).
 struct RidingLock: View {
     @ObservedObject var model: RidingModel
     @ObservedObject var connection: ScooterConnection
     var body: some View {
         // A tap the queue holds for a full stop shows on the bar (its side, waiting), and a second tap takes it back.
         LockBarView(bar: connection.controls.lock.holding(model.lockQueue.requestedTarget), connect: nil,
-                    toggle: { model.lockTap($0) }, cancel: nil)
+                    toggle: { model.lockTap($0) }, cancel: nil, compact: true, height: RidingMetrics.touch,
+                    refusalWarning: RidingLock.barWarns)
             .frame(maxWidth: .infinity)
     }
+
+    /// The bar's own warning buzz for a note: off here. Every refused riding-mode tap buzzes once, through the model's
+    /// reject (MainActivity.pumpLockQueue's Haptics.reject); the bar's note for the same refusal would buzz a second time
+    /// (#1046 r1 F06).
+    static let barWarns = false
 }
 
-/// Home's record disc: the ring and dot to start, the rounded square to stop.
+/// Home's record disc: the ring and dot to start, the rounded square to stop, drawn at Android's sizes (RecordGlyph on a
+/// 24-unit grid: a 16 ring of 1.8, a 7.2 dot, a 12 square with 2.5 corners).
 struct RidingRecordDisc: View {
     @ObservedObject var model: RidingModel
     private var s: RidingSnapshot { model.snapshot }
@@ -142,10 +172,12 @@ struct RidingRecordDisc: View {
             ZStack {
                 Circle().fill(s.recordEnabled ? VoltPalette.accent : VoltPalette.raised)
                 if s.recording {
-                    RoundedRectangle(cornerRadius: 4).fill(s.recordEnabled ? Color.white : RidingColors.dim).frame(width: 20, height: 20)
+                    RoundedRectangle(cornerRadius: RidingRecordGlyph.squareCorner).fill(s.recordEnabled ? Color.white : RidingColors.dim)
+                        .frame(width: RidingRecordGlyph.square, height: RidingRecordGlyph.square)
                 } else {
-                    Circle().stroke(s.recordEnabled ? Color.white : RidingColors.dim, lineWidth: 2.5).frame(width: 24, height: 24)
-                    Circle().fill(s.recordEnabled ? Color.white : RidingColors.dim).frame(width: 12, height: 12)
+                    Circle().stroke(s.recordEnabled ? Color.white : RidingColors.dim, lineWidth: RidingRecordGlyph.ringStroke)
+                        .frame(width: RidingRecordGlyph.ring, height: RidingRecordGlyph.ring)
+                    Circle().fill(s.recordEnabled ? Color.white : RidingColors.dim).frame(width: RidingRecordGlyph.dot, height: RidingRecordGlyph.dot)
                 }
             }
             .frame(width: RidingMetrics.touch, height: RidingMetrics.touch)
@@ -154,6 +186,11 @@ struct RidingRecordDisc: View {
         .disabled(!s.recordEnabled)
         .accessibilityLabel(s.recordSpoken)
     }
+}
+
+/// RidingScreen.RecordGlyph's sizes (points on a 24 pt glyph).
+enum RidingRecordGlyph {
+    static let ring: CGFloat = 16, ringStroke: CGFloat = 1.8, dot: CGFloat = 7.2, square: CGFloat = 12, squareCorner: CGFloat = 2.5
 }
 
 /// The power readout: watts with its caption.
@@ -264,10 +301,12 @@ struct RidingFocusFrame: View {
         }
     }
 
+    /// The big number and its chips' rows. "Last 18.4 mph" under the number keeps its line while hidden, so the number never
+    /// jumps as the link drops, and goes only where the big reading isn't the speed (showSpeedLast: INVISIBLE or GONE).
     private var head: some View {
-        VStack(spacing: 0) {
-            RidingCell(shown: shown("big"), maxSize: 200, unitBelow: !(side && short), below: s.speedLast)
-            RidingChipRow(model: model, spots: RidingFrames.FOCUS_CHIPS)
+        let speed = s.spots["big"] == RidingLayout.SPEED
+        return RidingFocusHead(model: model, big: s.spots["big"], unitBelow: !(side && short), belowRoom: speed) {
+            RidingCell(shown: shown("big"), maxSize: 200, unitBelow: !(side && short), below: speed ? s.speedLast : nil, belowRoom: speed)
         }
     }
 
