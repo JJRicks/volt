@@ -31,7 +31,7 @@ recorded below, after publishing.
     language top-up (#1072);
   - this release's own version and changelog (#1070) and the changelog's
     dated heading (#1073), whose merge is the release commit.
-  That makes 13 that change the Android app. The other 4 change tests,
+  That makes 12 that change the Android app. The other 5 change tests,
   the language tools or this file: #1019 and #1069 (the iPhone port
   with Android-side parity exports), #1036 (the iPhone's language
   catalog tool), #1059 (a test fixture) and #1034 (2.0.8's record in
@@ -71,7 +71,7 @@ recorded below, after publishing.
     dry run only, never swept or shipped: its changelog heading still had
     a placeholder date, which build.sh copies into the APK's What's new
     notes. #1073 dated it, and the release commit moved to #1073's merge.
-- Going back to 2.0.8 (RELEASING.md step 3), checked on an emulator,
+- Going back to 2.0.8, checked on an emulator,
   done at 9:25 AM MST, with backups made by the 2697dad0 dry-run build
   (the same app code and versionCode as the release; only the
   changelog's date differs): 2.0.8 refuses every 2.0.9 backup
@@ -110,9 +110,11 @@ recorded below, after publishing.
     finish, 9 skipped. The 9 skipped are the en-XA and ar-XB
     pseudo-locale steps: no pseudo-locale APK was supplied.
   - The ride auto-save check passed.
-  The sweep's own merge (merged, at 10:50 AM, before the reruns below)
-  printed "Gating steps: 340 passed, 1 failed: reveal-motion-night",
-  report-merge agreeing, and the same report-only numbers.
+  The sweep's own merge (merged, at 10:50 AM: its runs, the server's
+  rerun round and the finale, before the idle-Mac reruns and the #1074
+  rerun below) printed "Gating steps: 340 passed, 1 failed:
+  reveal-motion-night", report-merge agreeing, and the same report-only
+  numbers.
   439 tries in all. Three steps needed a rerun, every one against the
   same candidate APK:
   - fold-keeps-place-widgets failed its first try on the server ("A
