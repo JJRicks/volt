@@ -1808,7 +1808,13 @@ public final class RideStore {
      * is), so a restore's stage needn't keep the source to get it back (#1042 r1 F03, Android's port). Checked by digest
      * in the same read, before the rename; false whenever it can't tell.
      */
-    static boolean reassignJournal(File source, File destination, String profile, String own) throws IOException {
+    static boolean reassignJournal(File source, File destination, String profile, String own) throws IOException { return reassignJournal(source, destination, profile, own, null); }
+    /**
+     * reassignJournal with `own`, and a `mark` created (new and empty) before the result is installed when it says true, so
+     * a journal written that way never stands without its mark (#1054 r1 F06). A mark that can't be created refuses the
+     * write before the install; an install that fails removes the mark again.
+     */
+    static boolean reassignJournal(File source, File destination, String profile, String own, File mark) throws IOException {
         destination(profile);
         File temporary = new File(source.getPath() + ".mapping");
         Mapped mapped;
@@ -1817,12 +1823,50 @@ public final class RideStore {
             mapped = mapRecords(source, profile, own != null, out);
             out.flush(); bytes.getFD().sync();
         } catch (IOException failure) { temporary.delete(); throw failure; }
-        try {
-            if (mapped.scooter == null || !profile.equals(inspectStaged(temporary).scooterId) || !temporary.renameTo(destination))
-                throw notAssociated();
-        } catch (IOException failure) { temporary.delete(); throw failure; }
-        return own != null && own.equals(mapped.scooter) && mapped.canonical != null && mapped.raw != null
+        boolean reversible = own != null && own.equals(mapped.scooter) && mapped.canonical != null && mapped.raw != null
                 && mapped.canonicalSize == mapped.rawSize && MessageDigest.isEqual(mapped.canonical, mapped.raw);
+        boolean marked = false;
+        try {
+            if (mapped.scooter == null || !profile.equals(inspectStaged(temporary).scooterId)) throw notAssociated();
+            if (reversible && mark != null) { if (!mark.createNewFile()) throw notAssociated(); marked = true; }
+            if (!temporary.renameTo(destination)) throw notAssociated();
+        } catch (IOException failure) { temporary.delete(); if (marked) mark.delete(); throw failure; }
+        return reversible;
+    }
+    /**
+     * Whether a journal's bytes are its records as csvRow writes them (as every journal Volt wrote is), from its bytes
+     * alone, without parsing them (#1054 r1 F04): before a review writes, it reserves the space of each copy it will keep
+     * (rewrite() keeps the journal of a ride whose bytes writing back can't give). An estimate only: the rewrite's own
+     * digest decides what is kept, and a review that runs out of space anyway is refused for space. False for a quoted
+     * field csvRow wouldn't quote, a CR outside quotes (CRLF), a partial last row, or bytes that aren't UTF-8.
+     */
+    static boolean canonical(File journal) throws IOException {
+        // 0: a field's start; 1: in a plain field; 2: in quotes; 3: a quote in quotes (the end, or the first of two).
+        int state = 0, more = 0, last = -1; boolean needs = false;
+        byte[] buffer = new byte[1 << 16];
+        try (InputStream in = new FileInputStream(journal)) {
+            for (int n; (n = in.read(buffer)) > 0; ) for (int i = 0; i < n; i++) {
+                int b = buffer[i] & 0xff; last = b;
+                if (more > 0) { if ((b & 0xc0) != 0x80) return false; more--; continue; }
+                if (b >= 0x80) {
+                    if (b >= 0xc2 && b <= 0xdf) more = 1; else if (b >= 0xe0 && b <= 0xef) more = 2; else if (b >= 0xf0 && b <= 0xf4) more = 3; else return false;
+                    if (state == 3) return false;
+                    if (state == 0) state = 1;
+                    continue;
+                }
+                if (state == 2) { if (b == '"') state = 3; else if (b == ',' || b == '\n' || b == '\r') needs = true; }
+                else if (state == 3) {
+                    if (b == '"') { state = 2; needs = true; }
+                    else if ((b == ',' || b == '\n') && needs) state = 0;
+                    else return false;
+                }
+                else if (b == ',' || b == '\n') state = 0;
+                else if (b == '\r') return false;
+                else if (b == '"') { if (state == 1) return false; state = 2; needs = false; }
+                else state = 1;
+            }
+        }
+        return state == 0 && more == 0 && last == '\n';
     }
     /**
      * The size and SHA-256 (RideArchive.digest's) of the journal reassignJournal would write for `profile`, written nowhere:

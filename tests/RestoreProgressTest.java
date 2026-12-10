@@ -421,6 +421,8 @@ public final class RestoreProgressTest {
             compared++;
             check(digest.matches(copy.length(), RideArchive.digest(copy)), label + ": the digest is the written journal's");
             check(said == reversible, label + ": can be undone " + said);
+            // The quick check a review makes before it writes (#1054 r1 F04) agrees with the rewrite's own.
+            check(RideStore.canonical(file) == said, label + ": the bytes alone say the same: " + RideStore.canonical(file));
             check(!RideStore.reassignJournal(file, new File(folder, "f0000000-0000-4000-8000-000000000000.csv"), other, other), label + ": its START names another scooter");
             RideStore.reassignJournal(copy, own);
             if (said) { undone++; check(Arrays.equals(Files.readAllBytes(copy.toPath()), bytes), label + ": written back, its own bytes"); }

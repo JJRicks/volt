@@ -23,6 +23,26 @@ final class BackupTransaction {
     static void requireSpace(BackupArchive.Storage storage, long need) throws BackupException {
         if (storage.usableSpace(storage.work()) < need) throw new BackupException(BackupException.Code.NO_SPACE, M.backupEngineNotEnoughFreeStorage());
     }
+    /**
+     * A write that ran out of space partway (ENOSPC, or a quota) refused as requireSpace refuses, for any space free now
+     * (#1054 r1 F04's backstop: a merge review's own writes, which its check sized before any of them). Any other failure
+     * comes back as it is.
+     */
+    static IOException spaceRefusal(BackupArchive.Storage storage, IOException failure) {
+        if (failure instanceof BackupException || !outOfSpace(failure)) return failure;
+        try { requireSpace(storage, Long.MAX_VALUE); }
+        catch (BackupException refused) { refused.addSuppressed(failure); return refused; }
+        return failure;
+    }
+    /** Whether a failure, or one it was caused by, says the storage ran out of space. */
+    static boolean outOfSpace(Throwable failure) {
+        for (Throwable t = failure; t != null; t = t.getCause()) {
+            String text = t instanceof java.nio.file.FileSystemException ? ((java.nio.file.FileSystemException) t).getReason() + " " + t.getMessage() : t.getMessage();
+            if (text != null && (text.contains("ENOSPC") || text.contains("No space left") || text.contains("EDQUOT") || text.contains("quota exceeded"))) return true;
+            if (t.getCause() == t) break;
+        }
+        return false;
+    }
 
     static void apply(BackupArchive.Storage storage, BackupArchive.Plan approved) throws IOException {
         if (approved == null) throw new BackupException(M.backupEngineReviewBackupFirst());

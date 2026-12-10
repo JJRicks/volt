@@ -652,7 +652,10 @@ final class BackupArchive {
         // Replace everything installs the staged folders as they are: an earlier merge preview of this file re-associated
         // some journals in place, so the backup's own bytes go back first: a kept journal by a rename, a ride written without
         // a kept copy written back for its own scooter (#1042 r1 F03).
-        if (replace) restoreOriginals(storage, prepared);
+        if (replace) {
+            try { restoreOriginals(storage, prepared); }
+            catch (IOException failure) { throw BackupTransaction.spaceRefusal(storage, failure); }
+        }
         String recordings = recordingsSeen(storage);
         Map<String, Map<String, Object>> live = copy(storage.preferences());
         List<CharSequence> lines = new ArrayList<>(); List<String> additions = new ArrayList<>();
@@ -717,9 +720,12 @@ final class BackupArchive {
                 }
                 lines.add(M.backupEnginePlanPreferences(count(incoming), count(incoming)));
             }
-            match(storage, prepared, categories, mapping);
-            if (categories.contains(BackupRegistry.RIDES)) recordings(storage, prepared, prepared.rides, false, mapping, additions, lines, prepared.orphans);
-            if (categories.contains(BackupRegistry.CHARGES)) recordings(storage, prepared, prepared.charges, true, mapping, additions, lines, null);
+            // A review whose writes run out of space anyway is refused for space, as its check refuses (#1054 r1 F04).
+            try {
+                match(storage, prepared, categories, mapping);
+                if (categories.contains(BackupRegistry.RIDES)) recordings(storage, prepared, prepared.rides, false, mapping, additions, lines, prepared.orphans);
+                if (categories.contains(BackupRegistry.CHARGES)) recordings(storage, prepared, prepared.charges, true, mapping, additions, lines, null);
+            } catch (IOException failure) { throw BackupTransaction.spaceRefusal(storage, failure); }
             if (categories.contains(BackupRegistry.HISTORY)) {
                 Set<String> targets = new LinkedHashSet<>(); int skipped = 0;
                 for (String source : prepared.history) { String target = mapping.get(source); if (target == null || target.equals(SKIP)) skipped++; else { historyMapping.put(source, target); targets.add(target); } }
@@ -968,16 +974,20 @@ final class BackupArchive {
      * so a ride of those is compared as it would be written, by the digest its journal would have (worked out here, kept
      * on the stage for the restore's own planning), and a charge in recordings(). A ride is written in place, its journal
      * as the backup held it kept aside only when writing it back for its own scooter wouldn't give it again (rewrite()),
-     * so the stage holds one copy of each; a charge keeps a copy (they are small). The space those writes need at most is
-     * checked first, before any of them.
+     * so the stage holds one copy of each; a charge keeps a copy (they are small). A ride sent back to its own scooter is
+     * written here too when an earlier review wrote it without keeping its journal (#1054 r1 F01); one kept goes back by a
+     * rename in recordings(). The space those writes need at most is checked first, before any of them, with the full size
+     * of each journal that will be kept because its bytes aren't as Volt writes them (#1054 r1 F04).
      */
     private static void match(Storage storage, Prepared prepared, Set<String> categories, Map<String, String> mapping) throws IOException {
         List<Recording> moved = new ArrayList<>(); List<Boolean> kinds = new ArrayList<>(), here = new ArrayList<>(); long bytes = 0;
+        File originals = new File(prepared.directory, ORIGINALS);
         for (boolean charges : new boolean[]{false, true}) {
             if (!categories.contains(charges ? BackupRegistry.CHARGES : BackupRegistry.RIDES)) continue;
             for (Recording recording : charges ? prepared.charges : prepared.rides) {
                 String target = mapping.get(recording.profile);
-                if (!recording.readable || target == null || target.equals(SKIP) || target.equals(recording.profile) || (charges && !ChargeSessionStore.validProfile(target))) continue;
+                if (!recording.readable || target == null || target.equals(SKIP) || (charges && !ChargeSessionStore.validProfile(target))) continue;
+                if (target.equals(recording.profile) && (charges || !writtenOnly(originals, recording.path))) continue;
                 moved.add(recording); kinds.add(charges); here.add(onPhone(storage, recording, charges));
                 bytes += AppDataArchive.contained(new File(prepared.data, "files"), recording.path).length();
             }
@@ -987,27 +997,33 @@ final class BackupArchive {
                 new long[]{RestoreProgress.cost(RestoreProgress.MATCHING, bytes), (prepared.rides.size() + 1L) * RestoreProgress.PER_ITEM, (prepared.charges.size() + 1L) * RestoreProgress.PER_ITEM});
         if (moved.isEmpty()) return;
         progress.step(RestoreProgress.MATCHING, moved.size(), RestoreProgress.ITEMS);
-        // Which journals name another scooter still (none, when the same choices are planned again).
+        // Which journals name another scooter still (none, when the same choices are planned again), and which of those
+        // rewrite() will keep aside whole: the backup's own journal (none kept or marked yet) not as Volt writes it.
         List<java.util.concurrent.Future<String>> naming = new ArrayList<>();
         List<String> names;
+        boolean[] keeps = new boolean[moved.size()];
         try (RestoreWorkers workers = new RestoreWorkers()) {
             for (int i = 0; i < moved.size(); i++) {
-                Recording recording = moved.get(i); boolean charges = kinds.get(i);
-                naming.add(workers.run(() -> current(AppDataArchive.contained(new File(prepared.data, "files"), recording.path), charges)));
+                Recording recording = moved.get(i); boolean charges = kinds.get(i), onPhone = here.get(i); String target = mapping.get(recording.profile); int at = i;
+                naming.add(workers.run(() -> {
+                    File journal = AppDataArchive.contained(new File(prepared.data, "files"), recording.path), kept = AppDataArchive.contained(originals, recording.path);
+                    String name = current(journal, charges);
+                    if (!charges && !onPhone && !name.equals(target) && !kept.isFile() && !new File(kept.getPath() + WRITTEN).isFile()) keeps[at] = !RideStore.canonical(journal);
+                    return name;
+                }));
             }
             workers.await();
             names = RestoreWorkers.results(naming);
         }
-        List<Long> rides = new ArrayList<>(); long charged = 0; List<Integer> writes = new ArrayList<>();
+        List<Long> rides = new ArrayList<>(); long charged = 0, kept = 0; List<Integer> writes = new ArrayList<>();
         for (int i = 0; i < moved.size(); i++) {
             if (here.get(i) || names.get(i).equals(mapping.get(moved.get(i).profile))) continue;
             writes.add(i);
             long size = Math.max(0, AppDataArchive.contained(new File(prepared.data, "files"), moved.get(i).path).length());
-            if (kinds.get(i)) charged += size; else rides.add(size);
+            if (kinds.get(i)) charged += size; else if (keeps[i]) kept += size; else rides.add(size);
         }
-        checkRoom(storage, rides, charged);
+        checkRoom(storage, rides, charged, kept);
         // Folders first, here: two threads making one folder at once would see the other's and fail (AppDataArchive.mkdir).
-        File originals = new File(prepared.directory, ORIGINALS);
         for (int i : writes) AppDataArchive.mkdir(AppDataArchive.contained(originals, moved.get(i).path).getParentFile());
         try (RestoreWorkers workers = new RestoreWorkers()) {
             for (int i = 0; i < moved.size(); i++) {
@@ -1035,15 +1051,21 @@ final class BackupArchive {
         for (String path : group(recording, charge)) if (Files.exists(new File(storage.files(), path).toPath(), LinkOption.NOFOLLOW_LINKS)) return true;
         return false;
     }
+    /** Whether a ride's staged journal is a review's rewrite with no kept copy (only its `.written` mark). */
+    private static boolean writtenOnly(File originals, String path) throws IOException {
+        File kept = AppDataArchive.contained(originals, path);
+        return new File(kept.getPath() + WRITTEN).isFile() && !kept.isFile();
+    }
     /**
      * A review's writes fit before any is made, or it is refused with the restore's own words (#1042 r1 F03): the margin a
      * restore keeps free (BackupTransaction.MARGIN), the ride journals being written at once (each beside its own until it
-     * replaces it: the largest, as many as there are threads) and each charge's kept copy with its new file.
+     * replaces it: the largest, as many as there are threads), the rides whose journals stay kept beside their new ones
+     * (`kept`: their full size, #1054 r1 F04) and each charge's kept copy with its new file.
      */
-    private static void checkRoom(Storage storage, List<Long> rides, long charges) throws IOException {
-        if (rides.isEmpty() && charges <= 0) return;
+    private static void checkRoom(Storage storage, List<Long> rides, long charges, long kept) throws IOException {
+        if (rides.isEmpty() && charges <= 0 && kept <= 0) return;
         List<Long> largest = new ArrayList<>(rides); largest.sort(Collections.reverseOrder());
-        long need = BackupTransaction.MARGIN + 2 * charges;
+        long need = BackupTransaction.MARGIN + 2 * charges + kept;
         for (int i = 0; i < Math.min(largest.size(), RestoreWorkers.threads()); i++) need += largest.get(i);
         BackupTransaction.requireSpace(storage, need);
     }
@@ -1089,14 +1111,15 @@ final class BackupArchive {
         if (!kept.getParentFile().isDirectory()) AppDataArchive.mkdir(kept.getParentFile());
         Files.move(journal.toPath(), kept.toPath(), StandardCopyOption.ATOMIC_MOVE);
         boolean reversible;
-        try { reversible = RideStore.reassignJournal(kept, journal, target, recording.profile); }
+        // The mark is made before the new journal is installed (#1054 r1 F06): a mark that can't be made refuses the write,
+        // and the journal goes back, so no rewrite stands with its copy kept for nothing.
+        try { reversible = RideStore.reassignJournal(kept, journal, target, recording.profile, written); }
         catch (IOException | RuntimeException failure) {
             try { Files.move(kept.toPath(), journal.toPath(), StandardCopyOption.ATOMIC_MOVE); } catch (IOException back) { failure.addSuppressed(back); }
             throw failure;
         }
-        // The mark first: without it, the copy stays. A copy that can't be removed stays too (a kept copy is always used
-        // first), costing only its space.
-        if (reversible && written.createNewFile()) { try { Files.delete(kept.toPath()); } catch (IOException stays) { /* See above. */ } }
+        // A copy that can't be removed stays (a kept copy is always used first), costing only its space.
+        if (reversible) { try { Files.delete(kept.toPath()); } catch (IOException stays) { /* See above. */ } }
     }
     /** Keeps a staged journal as the backup held it (bytes and date), once, before a merge plan re-associates it in place. */
     private static void keepOriginal(Prepared prepared, String path) throws IOException {
@@ -1125,21 +1148,29 @@ final class BackupArchive {
     /**
      * Every staged journal back as the backup held it, so the stage holds the backup's files as they were: each ride a
      * review wrote without keeping its journal (`.written`) written back for its own scooter, which gives its bytes, side
-     * by side, under Matching's words (its space checked first); then every kept journal moved back.
+     * by side, under Matching's words (its space checked first, for those not written back yet: #1054 r1 F07, a retry after
+     * a write back failed partway); then every kept journal moved back.
      */
     private static void restoreOriginals(Storage storage, Prepared prepared) throws IOException {
         File originals = new File(prepared.directory, ORIGINALS);
         if (!originals.exists()) return;
+        List<Recording> marked = new ArrayList<>();
+        for (Recording ride : prepared.rides) if (ride.readable && writtenOnly(originals, ride.path)) marked.add(ride);
+        List<java.util.concurrent.Future<String>> naming = new ArrayList<>();
+        List<String> names;
+        try (RestoreWorkers workers = new RestoreWorkers()) {
+            for (Recording ride : marked) naming.add(workers.run(() -> current(AppDataArchive.contained(prepared.data, "files/" + ride.path), false)));
+            workers.await();
+            names = RestoreWorkers.results(naming);
+        }
         List<Recording> back = new ArrayList<>(); List<Long> sizes = new ArrayList<>();
-        for (Recording ride : prepared.rides) {
-            if (!ride.readable) continue;
-            File kept = AppDataArchive.contained(originals, ride.path);
-            if (new File(kept.getPath() + WRITTEN).isFile() && !kept.isFile()) {
-                back.add(ride); sizes.add(Math.max(0, AppDataArchive.contained(prepared.data, "files/" + ride.path).length()));
-            }
+        for (int i = 0; i < marked.size(); i++) {
+            Recording ride = marked.get(i);
+            if (names.get(i).equals(ride.profile)) continue;
+            back.add(ride); sizes.add(Math.max(0, AppDataArchive.contained(prepared.data, "files/" + ride.path).length()));
         }
         if (!back.isEmpty()) {
-            checkRoom(storage, sizes, 0);
+            checkRoom(storage, sizes, 0, 0);
             RestoreProgress progress = storage.progress();
             long total = 0; for (long size : sizes) total += size;
             if (!progress.planned()) progress.plan(new int[]{RestoreProgress.MATCHING}, new long[]{RestoreProgress.cost(RestoreProgress.MATCHING, total)});
@@ -1147,7 +1178,7 @@ final class BackupArchive {
             try (RestoreWorkers workers = new RestoreWorkers()) {
                 for (Recording ride : back) workers.run(() -> {
                     File journal = AppDataArchive.contained(prepared.data, "files/" + ride.path);
-                    if (!current(journal, false).equals(ride.profile)) RideStore.reassignJournal(journal, ride.profile);
+                    RideStore.reassignJournal(journal, ride.profile);
                     progress.add(1);
                     return null;
                 });
