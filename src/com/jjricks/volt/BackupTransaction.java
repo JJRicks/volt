@@ -34,11 +34,13 @@ final class BackupTransaction {
         catch (BackupException refused) { refused.addSuppressed(failure); return refused; }
         return failure;
     }
-    /** Whether a failure, or one it was caused by, says the storage ran out of space. */
+    /** Whether a failure, or one it was caused by, says the storage ran out of space: the errno's name (Android's
+     * libcore), or its system text (ENOSPC's "No space left on device", EDQUOT's "Disk quota exceeded"). */
     static boolean outOfSpace(Throwable failure) {
         for (Throwable t = failure; t != null; t = t.getCause()) {
             String text = t instanceof java.nio.file.FileSystemException ? ((java.nio.file.FileSystemException) t).getReason() + " " + t.getMessage() : t.getMessage();
-            if (text != null && (text.contains("ENOSPC") || text.contains("No space left") || text.contains("EDQUOT") || text.contains("quota exceeded"))) return true;
+            String said = text == null ? "" : text.toLowerCase(Locale.ROOT);
+            if (said.contains("enospc") || said.contains("edquot") || (said.contains("space") && said.contains("left")) || said.contains("quota")) return true;
             if (t.getCause() == t) break;
         }
         return false;
