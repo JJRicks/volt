@@ -31,8 +31,10 @@ ios/README.md, "Text"). Conversion rules:
     and TextCatalog shows pt-PT's by pt-PT's plural rules.
   * Comments carry the Android note and screen, for translators.
 
-Only English is switched on in the app (TextCatalog.enabledLanguages); the other languages are generated and
-tested so the language lane can switch them on after translating the iPhone-only strings.
+The app switches its languages on in TextCatalog.enabledLanguages (all of Android's). From that list this script also
+writes the VoltLive extension's widget gallery table (Widgets.xcstrings) and the app's Info.plist table
+(InfoPlist.xcstrings: the permission prompts, from their ios_permission_ keys), and checks that both Info.plists
+declare exactly those languages (CFBundleLocalizations: iOS Settings' per-app Language page and the App Store's list).
 
   gen_ios_catalog.py --write     rewrite the committed catalog
   gen_ios_catalog.py --check     fail when the committed catalog differs from what Android's strings give
@@ -42,6 +44,7 @@ import argparse
 import collections
 import json
 import os
+import plistlib
 import re
 import sys
 
@@ -57,6 +60,18 @@ WIDGET_KEYS = ["dashboard_model_type_battery", "dashboard_model_type_charging", 
                "ios_widget_battery_description", "ios_widget_charging_description", "ios_widget_lock_description"]
 # The languages the app has switched on (TextCatalog.enabledLanguages): the widget table carries only these, so the
 # gallery speaks the app's languages, and switching one on fails here until every widget key has it.
+# The app's Info.plist strings: each usage description's catalog key. Info.plist holds the English (iOS's fallback), which
+# must equal the key's; InfoPlist.xcstrings carries each switched-on language that has a translation.
+INFOPLIST_TABLE = os.path.join("ios", "App", "Sources", "InfoPlist.xcstrings")
+INFOPLIST_KEYS = collections.OrderedDict([
+    ("NSBluetoothAlwaysUsageDescription", "ios_permission_bluetooth"),
+    ("NSCameraUsageDescription", "ios_permission_camera"),
+    ("NSLocationWhenInUseUsageDescription", "ios_permission_location"),
+    ("NSMotionUsageDescription", "ios_permission_motion"),
+])
+APP_PLIST = os.path.join("ios", "App", "Sources", "Info.plist")
+# Every Info.plist that must declare the switched-on languages (CFBundleLocalizations).
+LOCALIZED_PLISTS = [APP_PLIST, os.path.join("ios", "App", "Live", "Extension", "Info.plist")]
 TEXT_CATALOG_SWIFT = os.path.join("ios", "VoltKit", "Sources", "VoltKit", "Text", "TextCatalog.swift")
 ENABLED = re.compile(r"static let enabledLanguages: \[String\] = \[([^\]]*)\]")
 # TextCatalog.parents: a regional language that shows its parent's value for a key it lacks.
@@ -279,6 +294,37 @@ def widget_table(catalog, enabled):
     return collections.OrderedDict([("sourceLanguage", "en"), ("strings", strings), ("version", "1.0")])
 
 
+def infoplist_table(catalog, enabled, root=None):
+    """The app's InfoPlist table: each usage description in the switched-on languages that have it. Its English must be
+    Info.plist's own, so the two never drift; a language without a translation yet shows Info.plist's English."""
+    with open(os.path.join(root or ROOT, APP_PLIST), "rb") as f:
+        plist = plistlib.load(f)
+    strings = collections.OrderedDict()
+    for name, key in INFOPLIST_KEYS.items():
+        if key not in catalog["strings"]:
+            raise Problem("%s has no %s for Info.plist's %s" % (CATALOG, key, name))
+        entry = json.loads(json.dumps(catalog["strings"][key]))
+        localizations = entry.get("localizations", {})
+        english = localizations.get("en", {}).get("stringUnit", {}).get("value")
+        if plist.get(name) != english.replace("%%", "%"):
+            raise Problem("Info.plist's %s (%r) differs from %s (%r): change both together"
+                          % (name, plist.get(name), key, english))
+        entry["comment"] = "%s (%s). %s" % (name, key, entry.get("comment", ""))
+        entry["localizations"] = collections.OrderedDict((tag, localizations[tag]) for tag in localizations if tag in enabled)
+        strings[name] = entry
+    return collections.OrderedDict([("sourceLanguage", "en"), ("strings", strings), ("version", "1.0")])
+
+
+def check_plist_languages(enabled, root=None):
+    """Both Info.plists declare the switched-on languages, in TextCatalog.enabledLanguages' order."""
+    for path in LOCALIZED_PLISTS:
+        with open(os.path.join(root or ROOT, path), "rb") as f:
+            declared = plistlib.load(f).get("CFBundleLocalizations")
+        if declared != enabled:
+            raise Problem("%s: CFBundleLocalizations is %s; TextCatalog.enabledLanguages is %s. Make them equal."
+                          % (path, declared, enabled))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -288,13 +334,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         catalog, languages, ios_entries = build()
-        widget_catalog = widget_table(catalog, enabled_languages())
+        enabled = enabled_languages()
+        widget_catalog = widget_table(catalog, enabled)
+        check_plist_languages(enabled)
+        infoplist_catalog = infoplist_table(catalog, enabled)
     except (Problem, gen_catalog.CatalogError) as error:
         print("gen_ios_catalog: %s" % error, file=sys.stderr)
         return 1
     text = render(catalog)
     widget_text = render(widget_catalog)
     widget_out = os.path.join(ROOT, WIDGET_TABLE)
+    infoplist_text = render(infoplist_catalog)
+    infoplist_out = os.path.join(ROOT, INFOPLIST_TABLE)
     keys = len(catalog["strings"])
     summary = "%d keys (%d Android, %d iPhone-only), %d languages" % (
         keys, keys - len(ios_entries), len(ios_entries), len(languages))
@@ -305,6 +356,8 @@ def main(argv=None):
         if args.out == os.path.join(ROOT, CATALOG):
             with open(widget_out, "w", encoding="utf-8", newline="\n") as f:
                 f.write(widget_text)
+            with open(infoplist_out, "w", encoding="utf-8", newline="\n") as f:
+                f.write(infoplist_text)
         print("gen_ios_catalog: wrote %s: %s" % (os.path.relpath(args.out, ROOT), summary))
         return 0
     try:
@@ -317,7 +370,13 @@ def main(argv=None):
             committed_widgets = f.read()
     except OSError:
         committed_widgets = None
-    if committed != text or (args.out == os.path.join(ROOT, CATALOG) and committed_widgets != widget_text):
+    try:
+        with open(infoplist_out, encoding="utf-8") as f:
+            committed_infoplist = f.read()
+    except OSError:
+        committed_infoplist = None
+    tables_stale = committed_widgets != widget_text or committed_infoplist != infoplist_text
+    if committed != text or (args.out == os.path.join(ROOT, CATALOG) and tables_stale):
         print("gen_ios_catalog: %s is out of date with Android's strings. Run: bash tests/parity-export.sh "
               "(or python3 tools/l10n/gen_ios_catalog.py --write), and commit the result." % CATALOG, file=sys.stderr)
         return 1

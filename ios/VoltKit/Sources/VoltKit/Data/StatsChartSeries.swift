@@ -132,17 +132,17 @@ public struct StatsChartSeries: Equatable, Sendable {
         var scaled = value / scale
         if Swift.abs(scaled) < pow(10, Double(-decimals)) / 2 { scaled = 0 }
         let suffix = scale == 1000 ? TextCatalog.string("ui_chart_thousands_suffix") : ""
-        return JavaFormat.fixed(scaled, decimals) + suffix
+        return Fmt.decimal(.us, scaled, decimals) + suffix
     }
 
     /// Ui.ChartView.number: the touched point's value ("12.3k", "450", "3.2").
     public static func number(_ value: Double) -> String {
         let absolute = Swift.abs(value)
         let suffix = TextCatalog.string("ui_chart_thousands_suffix")
-        if absolute >= 10000 { return TextCatalog.string("ui_chart_thousands", JavaFormat.fixed(value / 1000, 0), suffix) }
-        if absolute >= 1000 { return TextCatalog.string("ui_chart_thousands", JavaFormat.fixed(value / 1000, 1), suffix) }
-        if absolute >= 100 { return JavaFormat.fixed(value, 0) }
-        return JavaFormat.fixed(value == 0 ? 0 : value, 1)
+        if absolute >= 10000 { return TextCatalog.string("ui_chart_thousands", Fmt.decimal(.us, value / 1000, 0), suffix) }
+        if absolute >= 1000 { return TextCatalog.string("ui_chart_thousands", Fmt.decimal(.us, value / 1000, 1), suffix) }
+        if absolute >= 100 { return Fmt.decimal(.us, value, 0) }
+        return Fmt.decimal(.us, value == 0 ? 0 : value, 1)
     }
 
     /// The touched point's line (ui_chart_tooltip): value, unit symbol, and its time.

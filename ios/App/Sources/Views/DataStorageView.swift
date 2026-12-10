@@ -153,7 +153,7 @@ struct DataStorageView: View {
 
     /// Fmt.decimal(Locale.US, bytes / 1 MiB, digits).
     static func mib(_ bytes: Int64, _ digits: Int) -> String {
-        String(format: "%.\(digits)f", locale: Locale(identifier: "en_US"), Double(bytes) / 1_048_576.0)
+        Fmt.decimal(.us, Double(bytes) / 1_048_576.0, digits)
     }
 
     private func refresh() {

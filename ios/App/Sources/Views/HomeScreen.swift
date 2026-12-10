@@ -213,7 +213,7 @@ struct SettingsLabel: View {
     }
 
     @ViewBuilder private var words: some View {
-        if whole { WholeWordText(text: text.uppercased()) } else { Text(text.uppercased()) }
+        if whole { WholeWordText(text: text.uppercased(with: SearchFold.locale)) } else { Text(text.uppercased(with: SearchFold.locale)) }
     }
 }
 

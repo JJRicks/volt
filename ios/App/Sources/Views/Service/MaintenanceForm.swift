@@ -152,16 +152,8 @@ struct ReminderForm: View {
         Text(text).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText).fixedSize(horizontal: false, vertical: true)
     }
 
-    /// Android's grouped integer in Locale.US ("1,000"), as its chips show.
-    static func grouped(_ value: Int) -> String {
-        let f = NumberFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.numberStyle = .decimal
-        f.usesGroupingSeparator = true
-        f.groupingSeparator = ","
-        f.groupingSize = 3
-        return f.string(from: NSNumber(value: value)) ?? String(value)
-    }
+    /// Android's Fmt.groupedInteger(Locale.US, …) ("1,000"; "1.000" in German), as its chips show.
+    static func grouped(_ value: Int) -> String { Fmt.groupedInteger(.us, Int64(value)) }
 
     /// The owner's own words: no suggested task any more (Android's TextWatcher). Cut at the name's most units.
     private func typed(_ text: String) {

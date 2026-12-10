@@ -148,20 +148,8 @@ public enum MaintenanceView {
         return value.isNaN ? .nan : toKm(value, units)
     }
 
-    /// String.format(Locale.US, "%,.Nf"): Java's rounding, then commas every three digits.
-    public static func grouped(_ value: Double, _ decimals: Int) -> String {
-        let plain = JavaFormat.fixed(value, max(0, min(6, decimals)))
-        var sign = "", body = Substring(plain)
-        if body.hasPrefix("-") { sign = "-"; body = body.dropFirst() }
-        let parts = body.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
-        let integer = Array(parts[0])
-        var out = ""
-        for (i, c) in integer.enumerated() {
-            if i > 0 && (integer.count - i) % 3 == 0 { out.append(",") }
-            out.append(c)
-        }
-        return sign + out + (parts.count > 1 ? "." + parts[1] : "")
-    }
+    /// Fmt.grouped(Locale.US, value, N): Java's rounding, grouped every three digits in the shown language.
+    public static func grouped(_ value: Double, _ decimals: Int) -> String { Fmt.grouped(.us, value, decimals) }
 
     // MARK: Intervals and what is left
 
@@ -213,8 +201,8 @@ public enum MaintenanceView {
         }
     }
 
-    private static func printed(_ n: MaintenanceDefaults.Printed) -> String { JavaFormat.fixed(n.doubleValue, n.scale) }
-    private static func bar(_ psi: MaintenanceDefaults.Printed) -> String { JavaFormat.fixed(MaintenanceDefaults.psiToBar(psi).doubleValue, 1) }
+    private static func printed(_ n: MaintenanceDefaults.Printed) -> String { Fmt.decimal(.us, n.doubleValue, n.scale) }
+    private static func bar(_ psi: MaintenanceDefaults.Printed) -> String { Fmt.decimal(.us, MaintenanceDefaults.psiToBar(psi).doubleValue, 1) }
 
     public static func hasTask(_ s: MaintenanceStore.Settings, _ task: String) -> Bool { s.reminders.contains { $0.task == task } }
 

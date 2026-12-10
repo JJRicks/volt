@@ -10,21 +10,37 @@
 public enum ScooterCommands {
     public enum FeatureType: String, Sendable { case toggle = "TOGGLE", choice = "CHOICE", slider = "SLIDER", time = "TIME", pin = "PIN" }
 
+    /// A control's name or caption as Android's Msg: a catalog key (a light zone's pattern and colours: with the zone's
+    /// own name key as the argument), worded when read in the language asked for. Never stored as text: the catalogue is
+    /// made once, and a language switch must reach Controls, its search and the lock-duration warning (#1036 r1 F08).
+    struct Words: Sendable {
+        let key: String
+        let zone: String?
+        static let none = Words(key: "", zone: nil)
+
+        func text(_ language: String = TextCatalog.language) -> String {
+            guard !key.isEmpty else { return "" }
+            guard let zone else { return TextCatalog.render(key, language: language) }
+            return TextCatalog.render(key, language: language, args: [.text(TextCatalog.render(zone, language: language))])
+        }
+    }
+
     public final class Feature: Sendable {
-        public let key, label, group, description, unit, readbackKey, capability, keywords: String
+        public let key, group, unit, readbackKey, capability, keywords: String
         public let type: FeatureType
         public let cmd, min, max, step, payloadOffset, readbackCmd, readbackMask, readbackShift: Int
         public let options: [String]
         public let optionValues: [Int]
         public let sensitive, requiresParked, experimental, requiresBond, requiresPin: Bool
         let prefix: [Int]
+        let labelWords, aboutWords: Words
 
-        fileprivate init(_ key: String, _ label: String, _ group: String, _ description: String, _ type: FeatureType, _ unit: String,
+        fileprivate init(_ key: String, _ label: Words, _ group: String, _ description: Words, _ type: FeatureType, _ unit: String,
                          _ cmd: Int, _ min: Int, _ max: Int, _ step: Int, _ options: [String], _ optionValues: [Int], _ prefix: [Int],
                          _ readbackKey: String, _ payloadOffset: Int, _ mask: Int, _ shift: Int, _ capability: String,
                          _ sensitive: Bool, _ parked: Bool) {
             precondition(options.count == optionValues.count, "Option labels and values differ")
-            self.key = key; self.label = label; self.group = group; self.description = description; self.type = type; self.unit = unit
+            self.key = key; self.labelWords = label; self.group = group; self.aboutWords = description; self.type = type; self.unit = unit
             self.cmd = cmd; self.min = min; self.max = max; self.step = step; self.options = options; self.optionValues = optionValues
             self.prefix = prefix; self.readbackKey = readbackKey; self.payloadOffset = payloadOffset; self.readbackCmd = sensitive ? 0x7a : 0x70
             self.readbackMask = mask; self.readbackShift = shift; self.capability = capability; self.sensitive = sensitive
@@ -34,8 +50,16 @@ public enum ScooterCommands {
             self.keywords = ScooterCommands.keywords(key)
         }
 
-        /// Label, caption and search-only keywords, for settings search.
-        public var searchText: String { label + " " + description + " " + keywords }
+        /// The name in the language shown now (Android's label()).
+        public var label: String { labelWords.text() }
+        /// The caption in the language shown now, "" when there is none (Android's description()).
+        public var description: String { aboutWords.text() }
+
+        /// Label, caption and search-only keywords in English, for settings search (Android's searchText: its label and
+        /// description stay the English ids; the shown words are matched beside them).
+        public var searchText: String {
+            labelWords.text(AppLanguages.english) + " " + aboutWords.text(AppLanguages.english) + " " + keywords
+        }
 
         /// The label inside a sentence ("Applying %1$s…"; Android's Feature.inSentence, #981): English keeps its
         /// lower-cased form; another language shows its own label as it is, since lower-casing is wrong where nouns keep
@@ -91,12 +115,12 @@ public enum ScooterCommands {
     /// Every read Volt sends (never 0x7A, the PIN).
     static let reads = [0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x79, 0x7b]
 
-    private static func label(_ key: String) -> String { ControlsText.featureLabels[key]! }
-    private static func about(_ key: String) -> String { ControlsText.featureAbout[key] ?? "" }
+    private static func label(_ key: String) -> Words { Words(key: ControlsText.featureLabelKeys[key]!, zone: nil) }
+    private static func about(_ key: String) -> Words { ControlsText.featureAboutKeys[key].map { Words(key: $0, zone: nil) } ?? .none }
 
     static let catalogue: [Feature] = {
         var out: [Feature] = []
-        func add(_ key: String, _ label: String, _ group: String, _ description: String, _ type: FeatureType, _ unit: String, _ cmd: Int,
+        func add(_ key: String, _ label: Words, _ group: String, _ description: Words, _ type: FeatureType, _ unit: String, _ cmd: Int,
                  _ min: Int, _ max: Int, _ step: Int, _ options: [String], _ values: [Int], _ prefix: [Int], _ readback: String,
                  _ offset: Int, _ mask: Int, _ shift: Int, _ capability: String, _ sensitive: Bool, _ parked: Bool) {
             precondition(!out.contains { $0.key == key })
@@ -112,15 +136,15 @@ public enum ScooterCommands {
             add(key, label(key), group, about(key), .choice, "", cmd, values.min()!, values.max()!, 1, options, values, [], readback, offset,
                 255, 0, capability, false, parked)
         }
-        func lights(_ key: String, _ target: Int, _ settingOffset: Int, _ colorOffset: Int, _ name: String) {
+        func lights(_ key: String, _ target: Int, _ settingOffset: Int, _ colorOffset: Int, _ name: Words) {
             let readback = target == 4 ? "ambient_light" : "drive_light", colour = target == 4 ? "eco_light" : "sport_light"
-            add(key + "_light", name, groupLights, "", .toggle, "", 0x6d, 0, 1, 1, ["Off", "On"], [0, 1], [target, 0], readback,
+            add(key + "_light", name, groupLights, .none, .toggle, "", 0x6d, 0, 1, 1, ["Off", "On"], [0, 1], [target, 0], readback,
                 settingOffset, 128, 7, "ambientV3", false, false)
-            add(key + "_pattern", ControlsText.lightPattern(name), groupLights, "", .choice, "", 0x6d, 0, 2, 1,
+            add(key + "_pattern", Words(key: ControlsText.lightPatternKey, zone: name.key), groupLights, .none, .choice, "", 0x6d, 0, 2, 1,
                 ["Always on", "Follow headlights", "Breathing"], [0, 1, 2], [target, 1], readback, settingOffset, 127, 0, "ambientV3", false, false)
-            add(key + "_color", ControlsText.lightColor(name), groupLights, "", .choice, "", 0x6d, 0, 1, 1, ["Ice blue", "Red"], [0, 1],
+            add(key + "_color", Words(key: ControlsText.lightColorKey, zone: name.key), groupLights, .none, .choice, "", 0x6d, 0, 1, 1, ["Ice blue", "Red"], [0, 1],
                 [target, 2], colour, colorOffset, 15, 0, "ambientV3", false, false)
-            add(key + "_boost_color", ControlsText.lightBoostColor(name), groupLights, "", .choice, "", 0x6d, 0, 1, 1, ["Ice blue", "Red"],
+            add(key + "_boost_color", Words(key: ControlsText.lightBoostColorKey, zone: name.key), groupLights, .none, .choice, "", 0x6d, 0, 1, 1, ["Ice blue", "Red"],
                 [0, 1], [target, 3], colour, colorOffset, 240, 4, "ambientV3", false, false)
         }
         toggle("lock", groupSecurity, 0x51, 2, "lock_status", "", true)
@@ -132,31 +156,31 @@ public enum ScooterCommands {
         toggle("auto_sensor", groupLights, 0x57, 8, "auto_sensor", "autoSensor", false)
         toggle("traction_control", groupRide, 0x5f, 11, "traction_control", "tcs", true)
         toggle("turn_sound", groupLights, 0x60, 12, "turn_sound", "turnSound", false)
-        add("display_units", label("display_units"), groupPreferences, "", .choice, "", 0x55, 0, 1, 1, ["Miles / mph", "Kilometers / km/h"],
+        add("display_units", label("display_units"), groupPreferences, .none, .choice, "", 0x55, 0, 1, 1, ["Miles / mph", "Kilometers / km/h"],
             [0, 1], [], "display_units", 7, 255, 0, "", false, false)
         choice("range_algorithm", groupPreferences, 0x56, [0, 1, 2, 3, 4],
                ["Theoretical", "Actual riding", "D-mode estimate", "Sport estimate", "Eco estimate"], 6, "range_algorithm", "mileageAlgorithm", false)
-        add("start_speed", label("start_speed"), groupRide, "", .slider, "km/h", 0x6a, 0, 5, 1, [], [], [], "start_speed", 19, 255, 0,
+        add("start_speed", label("start_speed"), groupRide, .none, .slider, "km/h", 0x6a, 0, 5, 1, [], [], [], "start_speed", 19, 255, 0,
             "startSpeed", false, true)
-        add("speed_limit", label("speed_limit"), groupRide, "", .slider, "km/h", 0x6b, 0, 32, 1, [], [], [], "speed_limit", 20, 127, 0,
+        add("speed_limit", label("speed_limit"), groupRide, .none, .slider, "km/h", 0x6b, 0, 32, 1, [], [], [], "speed_limit", 20, 127, 0,
             "limitSpeed", false, true)
         add("maximum_speed", label("maximum_speed"), groupRide, about("maximum_speed"), .choice, "km/h", 0x6e, 25, 50, 1,
             ["25 km/h", "32 km/h", "40 km/h", "50 km/h"], [25, 32, 40, 50], [1], "maximum_speed_setting", 25, 255, 0, "maxSpeed", false, true)
-        add("dual_drive", label("dual_drive"), groupRide, "", .toggle, "", 0x6e, 0, 1, 1, ["Single motor", "Dual motor"], [0, 1], [2],
+        add("dual_drive", label("dual_drive"), groupRide, .none, .toggle, "", 0x6e, 0, 1, 1, ["Single motor", "Dual motor"], [0, 1], [2],
             "drive_mode_setting", 26, 255, 0, "dualDrive", false, true)
-        add("drive_speed_limit", label("drive_speed_limit"), groupRide, "", .slider, "km/h", 0x6e, 0, 20, 1, [], [], [3],
+        add("drive_speed_limit", label("drive_speed_limit"), groupRide, .none, .slider, "km/h", 0x6e, 0, 20, 1, [], [], [3],
             "drive_speed_limit", 42, 127, 0, "multiSpeedLimit", false, true)
-        add("charge_limit", label("charge_limit"), groupBattery, "", .choice, "%", 0x6f, 80, 100, 5, ["80%", "85%", "90%", "95%", "100%"],
+        add("charge_limit", label("charge_limit"), groupBattery, .none, .choice, "%", 0x6f, 80, 100, 5, ["80%", "85%", "90%", "95%", "100%"],
             [80, 85, 90, 95, 100], [4], "charge_limit_percent", 31, 255, 0, "chargeLimit", false, true)
-        add("timed_charging", label("timed_charging"), groupBattery, "", .toggle, "", 0x6f, 0, 1, 1, ["Off", "On"], [0, 1], [1],
+        add("timed_charging", label("timed_charging"), groupBattery, .none, .toggle, "", 0x6f, 0, 1, 1, ["Off", "On"], [0, 1], [1],
             "timed_charging", 33, 255, 0, "timedCharge", false, true)
-        add("charge_start", label("charge_start"), groupBattery, "", .time, "", 0x6f, 0, Int(Int32.max), 1, [], [], [3],
+        add("charge_start", label("charge_start"), groupBattery, .none, .time, "", 0x6f, 0, Int(Int32.max), 1, [], [], [3],
             "scheduled_charge_time_raw", 27, 255, 0, "timedCharge", false, true)
         add("lock_expiry", label("lock_expiry"), groupSecurity, about("lock_expiry"), .choice, "", 0x6f, 1, 3, 1,
             ["6 hours", "12 hours", "24 hours"], [1, 2, 3], [2], "auto_lock_time", 34, 255, 0, "lockTime", false, true)
-        add("low_power", label("low_power"), groupBattery, "", .toggle, "", 0x6f, 0, 1, 1, ["Off", "On"], [0, 1], [5], "low_power", 32,
+        add("low_power", label("low_power"), groupBattery, .none, .toggle, "", 0x6f, 0, 1, 1, ["Off", "On"], [0, 1], [5], "low_power", 32,
             255, 0, "lowPower", false, true)
-        add("long_range_mode", label("long_range_mode"), groupBattery, "", .toggle, "", 0x6f, 0, 1, 1, ["Off", "On"], [0, 1], [7],
+        add("long_range_mode", label("long_range_mode"), groupBattery, .none, .toggle, "", 0x6f, 0, 1, 1, ["Off", "On"], [0, 1], [7],
             "long_range_mode", 38, 255, 0, "longRange", false, true)
         add("hill_start_assist", label("hill_start_assist"), groupRide, about("hill_start_assist"), .toggle, "", 0x81, 0, 1, 1,
             ["Off", "On"], [0, 1], [1], "slope_assist", 37, 1, 0, "slopeSup", false, true)
@@ -169,17 +193,17 @@ public enum ScooterCommands {
                "promptTone", false)
         lights("line", 4, 10, 16, label("line_lights"))
         lights("star", 5, 17, 18, label("star_lights"))
-        add("proximity_key", label("proximity_key"), groupSecurity, "", .toggle, "", 0x61, 0, 1, 1, ["Off", "On"], [0, 1], [],
+        add("proximity_key", label("proximity_key"), groupSecurity, .none, .toggle, "", 0x61, 0, 1, 1, ["Off", "On"], [0, 1], [],
             "proximity_key", 13, 1, 0, "proximityKey", false, true)
         // PIN bytes never enter diagnostics or exports. Listed for the catalogue's order and gating only: no PIN builder.
-        add("pin", label("pin"), groupSecurity, "", .pin, "", 0x63, 0, 0, 1, [], [], [], "", 0, 255, 0, "password", true, true)
+        add("pin", label("pin"), groupSecurity, .none, .pin, "", 0x63, 0, 0, 1, [], [], [], "", 0, 255, 0, "password", true, true)
         return out
     }()
 
     /// Controls with no UT5 MAX counterpart: never in catalog(), offered only where ModelRegistry maps them.
     static let oemOnlyCatalogue: [Feature] = {
         func light(_ key: String, _ type: Int, _ offset: Int) -> Feature {
-            Feature(key, label(key), groupLights, "", .choice, "", 0x6d, 0, 2, 1, ["Off", "On", "Follow headlight"], [0, 1, 2], [type], "",
+            Feature(key, label(key), groupLights, .none, .choice, "", 0x6d, 0, 2, 1, ["Off", "On", "Follow headlight"], [0, 1, 2], [type], "",
                     offset, 255, 0, "lights", false, false)
         }
         let out = [light("ambient_light_mode", 1, 10), light("logo_light", 2, 23), light("daytime_light", 3, 24)]

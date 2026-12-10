@@ -11,7 +11,7 @@ import VoltKit
 struct VoltSectionLabel: View {
     let text: String
     var body: some View {
-        Text(text.uppercased())
+        Text(text.uppercased(with: SearchFold.locale)) // toUpperCase(Fmt.locale(Locale.ROOT)): Turkish "İ"
             // Ui.sectionLabel (Ui.java:289-292): 11 sp semibold capitals, 0.08 em apart, 4 dp in, 14 dp above, 6 below.
             .font(VoltType.sectionLabel.font)
             .tracking(VoltType.sectionTracking)
@@ -158,13 +158,24 @@ struct ReadingsSection: View {
     /// ("ECO"; StatsScreen.display: Telemetry.drivingModeLabel).
     static func value(_ m: Metric, signed: Bool, units: String, temperature: String, driveModeProduct: Int = 0) -> String {
         if m.value != nil, let mode = DataDriveMode.name(m.key, number: m.numericValue, product: driveModeProduct) { return mode }
-        return ReadingText.liveStats(key: m.key, value: value(m, signed: signed), number: m.numericValue, units: units, temperature: temperature)
-            ?? L.noReading
+        return ReadingText.liveStats(key: m.key, value: value(m, signed: signed), number: number(m, signed: signed), units: units,
+                                     temperature: temperature) ?? L.noReading
     }
 
     static func value(_ m: Metric, signed: Bool) -> String {
-        guard !signed, m.key == "current_a" || m.key == "power_w", let v = m.value, v.hasPrefix("-") else { return m.value ?? L.noReading }
+        guard magnitude(m, signed: signed), let v = m.value else { return m.value ?? L.noReading }
         return String(v.dropFirst())
+    }
+
+    /// The number beside value's text: its magnitude where the text's sign was taken off, so the shown language's
+    /// quantity match (Telemetry.displayValue) still finds the number in the text ("2,5 A" in German; #1036 r1 F04).
+    static func number(_ m: Metric, signed: Bool) -> Double? {
+        magnitude(m, signed: signed) ? m.numericValue.map { Swift.abs($0) } : m.numericValue
+    }
+
+    /// A direction-less current or power whose text carries a minus: shown as its magnitude.
+    private static func magnitude(_ m: Metric, signed: Bool) -> Bool {
+        !signed && (m.key == "current_a" || m.key == "power_w") && m.value?.hasPrefix("-") == true
     }
 }
 

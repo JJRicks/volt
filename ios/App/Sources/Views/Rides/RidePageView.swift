@@ -318,8 +318,8 @@ struct LiveRideCard: View {
                       alignment: .leading, spacing: 10) {
                 stat(distance.map { RideFormat.numberAndRest($0.text).0 } ?? L.noReading,
                      distance.map { RideFormat.numberAndRest($0.text).1 } ?? RideFormat.distanceUnit(units))
-                stat(fresh ? String(format: "%.0f", latest!.powerW!) : L.noReading, L.rideLivePowerNow)
-                stat(ride.measuredThroughputWh.map { String(format: "%.1f", $0) } ?? L.noReading, L.rideWattHour,
+                stat(fresh ? Fmt.decimal(.us, latest!.powerW!, 0) : L.noReading, L.rideLivePowerNow)
+                stat(ride.measuredThroughputWh.map { Fmt.decimal(.us, $0, 1) } ?? L.noReading, L.rideWattHour,
                      color: ride.measuredThroughputWh != nil && ride.electricalCoverage < RideStore.minEfficiencyCoverage ? RideColors.orange : VoltPalette.text)
                 stat(RideFormat.change(ride.batteryDropPercent) ?? L.noReading, L.rideLiveBattery, glyph: "battery")
             }

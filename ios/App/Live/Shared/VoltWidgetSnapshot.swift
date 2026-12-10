@@ -52,6 +52,18 @@ struct VoltWidgetSnapshot: Codable, Equatable {
         /// False when the level is a kept one (Home's batteryLive: heard before this connection's first status), drawn
         /// as last known even while the link is up; nil (older snapshots) counts as current.
         var live: Bool? = nil
+        /// What the range line and the spoken sentences were made from, so a kept snapshot can be worded again in the
+        /// language shown now (#1036 r2 F03); nil in older snapshots, whose line and sentences stay as written.
+        var source: Source? = nil
+    }
+
+    /// A battery part's words' source: the range's metric number (nil: none), the unit setting it was shown in, the
+    /// range's own freshness, and whether the line says Charging.
+    struct Source: Codable, Equatable {
+        var rangeKm: Double?
+        var units: String
+        var rangeLive: Bool
+        var charging: Bool
     }
 
     struct Paints: Codable, Equatable {
