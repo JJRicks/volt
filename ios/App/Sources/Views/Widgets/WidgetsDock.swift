@@ -57,17 +57,18 @@ enum WidgetsDockRule {
     }
 
     /// The subjects a dock shows: every one the iPhone has when wide (HubDock: shown = SUBJECTS), else as many as fit the
-    /// phone's room (the window less its sides and padding).
-    static func shown(windowWidth: CGFloat, wide: Bool, textScale: CGFloat, available: Set<String>) -> [String] {
+    /// phone's room (the width the dock is given less its sides and padding).
+    static func shown(room: CGFloat, wide: Bool, textScale: CGFloat, available: Set<String>) -> [String] {
         if wide { return HubPages.subjects.filter { available.contains($0) } }
-        return subjects(width: max(0, windowWidth - 2 * sidePt - 2 * paddingPt), textScale: textScale, available: available)
+        return subjects(width: max(0, room - 2 * sidePt - 2 * paddingPt), textScale: textScale, available: available)
     }
 
-    /// The dock's own width: the window on a phone; wide, at most 96 an item plus its padding, never more than the window
-    /// less its 24 margins (HubDock.Dock.onMeasure, layoutParams).
-    static func width(windowWidth: CGFloat, wide: Bool, items: Int) -> CGFloat {
-        guard wide else { return windowWidth }
-        return max(0, min(wideItemPt * CGFloat(items) + 2 * paddingPt, windowWidth - 2 * wideSidePt))
+    /// The dock's own width: the room it's given on a phone; wide, at most 96 an item plus its padding, never more than
+    /// the window less its 24 margins (HubDock.Dock.onMeasure, layoutParams), nor than its room (a sideways iPhone's
+    /// safe area).
+    static func width(windowWidth: CGFloat, room: CGFloat, wide: Bool, items: Int) -> CGFloat {
+        guard wide else { return room }
+        return max(0, min(wideItemPt * CGFloat(items) + 2 * paddingPt, windowWidth - 2 * wideSidePt, room))
     }
 
     /// The dock's padding at its sides: the tab bar's margin plus its padding on a phone, the padding alone when wide.
@@ -129,12 +130,14 @@ struct WidgetsDock: View {
     /// The dock's touch is down: a touch the system takes ends without its onEnded (an alert, a call), and the pull it
     /// started then settles by where it is (DragSheet.Pull's ACTION_CANCEL).
     @GestureState private var touching = false
+    /// The width the page gives the dock (its safe area's), which a wide dock centres in.
+    @State private var room: CGFloat = 0
 
     var body: some View {
         // While the sheet shows it draws the dock (its surface, then its buttons fading out), so the dock itself is hidden
         // in that same frame (HubDock's Source.handed). Its touch stays here: an upward swipe anywhere on it pulls the
         // sheet, which follows the finger from then on (HubDock.Dock, DragSheet.Pull).
-        WidgetsDockFace(sheet: sheet, ghost: false)
+        WidgetsDockFace(sheet: sheet, ghost: false, room: room)
             .opacity(sheet.handed ? 0 : 1)
             .contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
@@ -159,6 +162,7 @@ struct WidgetsDock: View {
             }
             #endif
             .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
     }
 }
 
@@ -167,6 +171,8 @@ struct WidgetsDock: View {
 struct WidgetsDockFace: View {
     @ObservedObject var sheet: WidgetsDockSheet
     let ghost: Bool
+    /// The width the dock may take (the page's, or the sheet's copy's own); 0 until measured: then its own width.
+    var room: CGFloat = 0
     @EnvironmentObject private var router: Router
     @State private var measuredWidth: CGFloat = 0
     @Environment(\.widgetsWindowWidth) private var windowWidth
@@ -175,19 +181,20 @@ struct WidgetsDockFace: View {
 
     var body: some View {
         let registry = AreaRegistry.shared.subjects
-        // The window as Home measured it, else (a test's bare dock) the width the dock was given.
-        let window = windowWidth > 0 ? windowWidth : measuredWidth
+        // The room it's given (else its own width), and the window as Home measured it (else, a test's bare dock, the room).
+        let room = self.room > 0 ? self.room : measuredWidth
+        let window = windowWidth > 0 ? windowWidth : room
         let scale = WidgetsGrid.textScale(typeSize)
         let wide = WidgetsDockRule.wide(windowWidth: window, textScale: scale)
-        let shown = WidgetsDockRule.shown(windowWidth: window, wide: wide, textScale: scale, available: Set(registry.keys))
-        let dockWidth = WidgetsDockRule.width(windowWidth: window, wide: wide, items: shown.count + 1)
+        let shown = WidgetsDockRule.shown(room: room, wide: wide, textScale: scale, available: Set(registry.keys))
+        let dockWidth = WidgetsDockRule.width(windowWidth: window, room: room, wide: wide, items: shown.count + 1)
         let side = WidgetsDockRule.sidePadding(wide: wide)
         let itemWidth = max(0, (dockWidth - 2 * side) / CGFloat(shown.count + 1))
         let font = WidgetsDockRule.caption.uiFont(typeSize)
         let measure: (String) -> CGFloat = { ($0 as NSString).size(withAttributes: [.font: font]).width.rounded(.up) }
         let fullNames = wide && WidgetsDockRule.wideNames(shown.map { measure(HubPages.title($0) ?? $0) },
-                                                          room: window - 2 * WidgetsDockRule.wideSidePt, items: shown.count + 1)
-        let room = itemWidth - 2 * WidgetsDockRule.captionSide
+                                                          room: min(window - 2 * WidgetsDockRule.wideSidePt, room), items: shown.count + 1)
+        let captionRoom = itemWidth - 2 * WidgetsDockRule.captionSide
         VStack(spacing: 0) {
             // The grab handle (51 x 6, the outline colour): the swipe up it stands for opens the All sheet, as "All" does.
             Capsule().fill(VoltPalette.outline).frame(width: 51, height: 6).padding(.top, 4).padding(.bottom, 2)
@@ -203,7 +210,7 @@ struct WidgetsDockFace: View {
                             sheet.openItem(subject.route, router: router)
                         } label: {
                             item(icon: HubPages.icon(id),
-                                 caption: WidgetsDockRule.captionRung([fullNames ? name : short, short], room: room, measure: measure),
+                                 caption: WidgetsDockRule.captionRung([fullNames ? name : short, short], room: captionRoom, measure: measure),
                                  width: itemWidth)
                         }
                         .buttonStyle(WidgetsDockFace.press)
@@ -215,7 +222,7 @@ struct WidgetsDockFace: View {
                     VoltHaptics.tick()
                     sheet.openAll()
                 } label: {
-                    item(icon: "more", caption: WidgetsDockRule.captionRung([all], room: room, measure: measure), width: itemWidth)
+                    item(icon: "more", caption: WidgetsDockRule.captionRung([all], room: captionRoom, measure: measure), width: itemWidth)
                 }
                 .buttonStyle(WidgetsDockFace.press)
                 .accessibilityLabel(TextCatalog.string("hub_dock_all"))
@@ -224,8 +231,9 @@ struct WidgetsDockFace: View {
         .padding(.horizontal, side)
         .padding(.top, WidgetsDockRule.paddingPt)
         .padding(.bottom, WidgetsDockRule.paddingPt + WidgetsDockRule.liftPt)
-        .frame(width: windowWidth > 0 ? dockWidth : nil)
-        .frame(maxWidth: windowWidth > 0 ? nil : .infinity)
+        // Wide: its own width, centred by the dock's frame; a phone's fills its room.
+        .frame(width: wide ? dockWidth : nil)
+        .frame(maxWidth: wide ? nil : .infinity)
         .background {
             if !ghost { WidgetsDockEdge(wide: wide, scheme: scheme) }
         }
