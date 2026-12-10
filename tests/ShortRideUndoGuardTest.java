@@ -16,11 +16,11 @@ public final class ShortRideUndoGuardTest {
 
         // The notes: times and outcome only.
         require(ShortRideUndoGuard.note(1765400000000L, 120, ShortRideUndoGuard.Outcome.IGNORED)
-                .equals("undo wall=1765400000000 bar+120ms inside guard: ignored"), "An ignored tap's note");
+                .equals("undo.bar.inside 1765400000000 120 ignored"), "An ignored tap's note");
         require(ShortRideUndoGuard.note(1765400000000L, 2300, ShortRideUndoGuard.Outcome.RESTORED)
-                .equals("undo wall=1765400000000 bar+2300ms outside guard: restored"), "A restore's note");
+                .equals("undo.bar.outside 1765400000000 2300 restored"), "A restore's note");
         require(ShortRideUndoGuard.note(1765400000000L, 500, ShortRideUndoGuard.Outcome.MISSING)
-                .equals("undo wall=1765400000000 bar+500ms outside guard: missing"), "Nothing held to restore");
+                .equals("undo.bar.outside 1765400000000 500 missing"), "Nothing held to restore");
         require(ShortRideUndoGuard.TRACE_SIZE == 8, "The trace keeps the last 8, as the iPhone's holdTrace");
         System.out.println("ShortRideUndoGuardTest: " + checks + " checks passed");
     }

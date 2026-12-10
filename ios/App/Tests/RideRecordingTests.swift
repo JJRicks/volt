@@ -311,7 +311,7 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(model.rides.undoOffer, offer, "the bar and its offer stay")
         XCTAssertTrue(try savedRides().isEmpty, "nothing kept")
         XCTAssertNil(model.rides.message, "no Ride kept")
-        XCTAssertTrue(model.rides.holdTrace.last?.hasSuffix(" bar+120ms inside guard: ignored") == true, "\(model.rides.holdTrace)")
+        XCTAssertTrue(model.rides.holdTrace.last.map { $0.hasPrefix("undo.bar.inside ") && $0.hasSuffix(" 120 ignored") } == true, "\(model.rides.holdTrace)")
         clock.advance(379)
         XCTAssertFalse(model.rides.undoTapped(offer.rideId, shownMs: shown), "499 ms: still inside")
         clock.advance(1)
@@ -322,7 +322,7 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertNil(model.rides.undoOffer)
         XCTAssertEqual(try savedRides().map(\.id), [offer.rideId])
         XCTAssertEqual(L.rideKept, "Ride kept")
-        XCTAssertTrue(model.rides.holdTrace.last?.hasSuffix(" bar+500ms outside guard: restored") == true, "\(model.rides.holdTrace)")
+        XCTAssertTrue(model.rides.holdTrace.last.map { $0.hasPrefix("undo.bar.outside ") && $0.hasSuffix(" 500 restored") } == true, "\(model.rides.holdTrace)")
         // The bar is gone: a late tap on it (leaving) takes nothing and notes nothing.
         let trace = model.rides.holdTrace
         XCTAssertFalse(model.rides.undoTapped(offer.rideId, shownMs: shown))
@@ -385,11 +385,11 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(ShortRideUndoGuard.guardMs, 500)
         XCTAssertFalse(ShortRideUndoGuard.accepts(499)); XCTAssertTrue(ShortRideUndoGuard.accepts(500)); XCTAssertFalse(ShortRideUndoGuard.accepts(-1))
         XCTAssertEqual(ShortRideUndoGuard.note(wallMs: 1765400000000, sinceShownMs: 120, outcome: .ignored),
-                       "undo wall=1765400000000 bar+120ms inside guard: ignored")
+                       "undo.bar.inside 1765400000000 120 ignored")
         XCTAssertEqual(ShortRideUndoGuard.note(wallMs: 1765400000000, sinceShownMs: 2300, outcome: .restored),
-                       "undo wall=1765400000000 bar+2300ms outside guard: restored")
+                       "undo.bar.outside 1765400000000 2300 restored")
         XCTAssertEqual(ShortRideUndoGuard.note(wallMs: 1765400000000, sinceShownMs: 500, outcome: .missing),
-                       "undo wall=1765400000000 bar+500ms outside guard: missing")
+                       "undo.bar.outside 1765400000000 500 missing")
     }
 
     // MARK: automatic ends

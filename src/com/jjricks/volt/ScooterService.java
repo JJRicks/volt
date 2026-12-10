@@ -3397,7 +3397,7 @@ public final class ScooterService extends Service {
     private void traceUndo(long sinceShownMs,ShortRideUndoGuard.Outcome outcome){
         String note=ShortRideUndoGuard.note(System.currentTimeMillis(),sinceShownMs,outcome);
         synchronized(undoTrace){undoTrace.addLast(note);while(undoTrace.size()>ShortRideUndoGuard.TRACE_SIZE)undoTrace.removeFirst();}
-        android.util.Log.i("Volt",note);
+        android.util.Log.i(ShortRideUndoGuard.class.getSimpleName(),note);
     }
     /**
      * Undo (the bar's button or the notice's action): brings a held ride back as if it had been kept, its phone files with it,

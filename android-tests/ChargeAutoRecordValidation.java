@@ -680,14 +680,14 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
         settle();
         require(undoBar() == bar && rideSummary(id) == null && onMainText(() -> service.undoOffer()).equals(id), "A tap inside the guard was not ignored");
         List<String> traceInside = new ArrayList<>(); main(() -> traceInside.addAll(service.undoTrace()));
-        require(!traceInside.equals(traceBefore) && traceInside.get(traceInside.size() - 1).matches("undo wall=\\d+ bar\\+\\d+ms inside guard: ignored"),
+        require(!traceInside.equals(traceBefore) && traceInside.get(traceInside.size() - 1).matches("undo\\.bar\\.inside \\d+ \\d+ ignored"),
                 "The ignored tap was not traced: " + traceInside);
         SystemClock.sleep(ShortRideUndoGuard.GUARD_MS + 100);
         main(() -> button.performClick());
         await(() -> rideSummary(id) != null, 5 * S, "Undo did not bring the ride back");
         require(undoBar() == null && onMain(() -> service.undoOffer() == null), "The bar stayed after Undo");
         List<String> traceAfter = new ArrayList<>(); main(() -> traceAfter.addAll(service.undoTrace()));
-        require(traceAfter.get(traceAfter.size() - 1).matches("undo wall=\\d+ bar\\+\\d+ms outside guard: restored"), "The Undo was not traced: " + traceAfter);
+        require(traceAfter.get(traceAfter.size() - 1).matches("undo\\.bar\\.outside \\d+ \\d+ restored"), "The Undo was not traced: " + traceAfter);
         screenshot("undo-kept-" + label);
         log("tap guard: a tap as the bar appeared was ignored (" + traceInside.get(traceInside.size() - 1) + "); after the guard Undo restored (" + traceAfter.get(traceAfter.size() - 1) + ")");
         require(ridesSaved() == before + 1 && !held.exists(), "After Undo: not listed, or still held");
