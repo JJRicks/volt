@@ -3510,6 +3510,7 @@
     "service_ride_charge_recording":"5723e83b877f4a4293e2b283e26019bc841966b6007da3bbc399f6a277d031d4",
     "service_ride_exit_simulation":"99463f2e3d8927946109e313327d2dd9f4fef1cd81ad7fee9326981f1257e5a9",
     "service_ride_finishing":"171c44b8eeabafa7ac6035222d55715ee99d193c0b3b875a31153d03249f1647",
+    "service_ride_kept":"cd374281f2cae53a175d3c0349a75b5b02c9c798ce9d021facbc0dc563f839d7",
     "service_ride_no_motion":"d111713da6cb070ca293611cfe3147b87dcafd8201d60fe619cb066a5129d206",
     "service_ride_not_saved_short":"be9e9f2d8337da1d109f0c52c61f327cff3ee9123d177602936124d87a2230eb",
     "service_ride_phone_bluetooth_off":"cfc2d6b7c92eeee953b5523c2278e91c6e0bfd459bc154d661261e183fb9c87c",
