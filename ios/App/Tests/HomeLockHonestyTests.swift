@@ -204,8 +204,11 @@ final class HomeLockHonestyTests: XCTestCase {
         for _ in 0..<20 where lockFrames(c) == 0 { clock.advance(250) }
         XCTAssertEqual(lockFrames(c), 1)
         if c.controls.lock.pending {
-            XCTAssertEqual(try lockItem(c).spokenState, "Locked, Updating")
-            XCTAssertEqual(SettingTile.spokenValue(SettingTile.lockLook(c.homeLockBar)), "Locked, Updating")
+            // The bar's state as the lock switch says it (its label), then Updating.
+            let spoken = SettingTileWords.confirmedLock(c.homeLockBar) + ", Updating"
+            XCTAssertEqual(c.homeLockBar.accessibilityLabel, c.homeLockBar.state == .locked ? ControlsText.lockSwitchLocked : ControlsText.lockSwitchUnlocked)
+            XCTAssertEqual(try lockItem(c).spokenState, spoken)
+            XCTAssertEqual(SettingTile.spokenValue(SettingTile.lockLook(c.homeLockBar)), spoken)
         }
         for _ in 0..<20 where c.controls.lock.pending { clock.advance(250) }
         XCTAssertEqual(c.controls.lock.state, .unlocked)

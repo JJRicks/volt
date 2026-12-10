@@ -491,21 +491,28 @@ final class RidingHonestyTests: XCTestCase {
         XCTAssertEqual(c.controls.lock.state, was)
     }
 
-    /// #1066 F04 and F01: a Home tap still held when riding mode opens (before any motion report, so riding mode's lock
-    /// isn't drawn) floats no older note on entry (Home's bar shows none while it waits), and its put-back words float
-    /// when its hold runs out, once, with no lock view in the tree.
-    @MainActor func testAHomeHoldPutBackBeforeTheLockShowsStillFloats() throws {
+    /// #1066 F04 and F01: a Home tap still held when riding mode opens (behind another write) floats no older note on
+    /// entry (Home's bar shows none while it waits), and its put-back words float when its hold runs out, once, from the
+    /// model alone: no riding lock view is in the tree (it waits for the first motion report on screen).
+    @MainActor func testAHomeHoldPutBackWithNoLockViewStillFloats() throws {
         pick(RidingLayout.FOCUS)
         connect()
         let c = try XCTUnwrap(app.connection)
+        transport.ride(speedTenths: 0) // a motion report: the scooter takes a write
+        clock.advance(500)
+        settle()
+        try XCTUnwrap(transport.scooter).acknowledgesChanges = false
+        try otherWriteInFlight(c)
         c.homeLockTap(c.controls.lock.state != .locked)
-        XCTAssertTrue(c.homeLockQueue.waiting, "held: no motion report yet")
+        XCTAssertTrue(c.homeLockQueue.waiting, "held behind the other write")
         XCTAssertNil(c.homeShownLockNote, "nothing to float while Home's tap waits")
         app.rides.withdrawMessage(app.rides.message?.text ?? "")
-        let m = open()
+        // Read as start() returns: the messages' own expiry runs on real time.
+        let m = make()
         defer { m.close() }
-        XCTAssertFalse(m.snapshot.stoppedShown, "riding mode's lock isn't drawn")
+        m.start()
         XCTAssertNil(app.rides.message, "nothing floats on entry")
+        awaitPrior(m)
         clock.advance(LockTapQueue.holdMs + 200)
         settle()
         let words = TextCatalog.string("ble_lock_not_ready")
