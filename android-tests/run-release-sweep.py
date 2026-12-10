@@ -127,7 +127,7 @@ PARTS = ('ChargeTimeSizeValidation', 'ChargeTimeSteadyValidation', 'ChargingWord
          'RidingBatteryGaugeValidation', 'RidingChipRowValidation', 'RidingFromZeroValidation', 'RidingRangeLearningValidation', 'RidingRangeStartValidation',
          'ScooterOffValidation', 'UnlockGuideValidation', 'WidgetsEditValidation', 'ControlsTouchupsValidation',
          'SecurityHoldValidation', 'BackupSaveCheckValidation', 'EuModelsNoteValidation', 'FastRideRecordingValidation',
-         'RidingVolumeKeysValidation')
+         'RidingVolumeKeysValidation', 'LockHonestyValidation')
 
 
 def inst(name, cls, *extra, grant=ALL, size=None, hidden_api=False, pseudo=False, report_only=False):
@@ -582,6 +582,10 @@ STEPS += [inst('control-pending', T + 'ControlPendingValidation', size='344x882'
 # phone and the unfolded Fold (2.0.7: the light theme's locked thumb was white on the white Lock bar).
 STEPS += [inst(f'lock-thumb-{w}-{theme}', T + 'ControlPendingValidation', '-e', 'part', 'thumb', '-e', 'theme', theme, '-e', 'shots', f'thumb-{w}-{theme}', size=size)
           for w, size in (('344', '344x882'), ('fold', '790x820')) for theme in ('light', 'dark')]
+# The lock is honest (owner, Dec 10 2026): riding mode's lock, Clean Home's lock bar and Widgets Home's lock card say
+# Updating… in the confirmed colours while a change waits (held for a stop, sent, refused, timed out), each tap one command.
+STEPS += [inst(f'lock-honesty-{w}-{theme}', T + 'LockHonestyValidation', '-e', 'theme', theme, '-e', 'size_label', w, size=size)
+          for w, size in (('phone', None), ('fold', '790x820')) for theme in ('dark', 'light')]
 STEPS += [inst('riding-battery-gauge', T + 'RidingBatteryGaugeValidation')]
 STEPS += [inst('riding-disconnected', T + 'RidingDisconnectedValidation', hidden_api=True),
           inst('riding-disconnected-narrow', T + 'RidingDisconnectedValidation', '-e', 'label', 'narrow', size='344x882', hidden_api=True)]
