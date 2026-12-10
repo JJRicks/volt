@@ -847,10 +847,6 @@ public final class BleController {
     /** The loop's one runnable (close() removes it) and the read it has queued but not yet sent (pump() sends or drops it), or null. */
     private final Runnable fastTickRun=this::fastTick;private byte[] fastQueued;private boolean fastShared;
     /**
-     * Faster live power (FastPowerReads): this link's extra 0x72 reads between the 0x71 ones, the one it has queued but not
-     * yet sent (pump() sends or drops it) or null, and whether the battery poll's own 0x72 joined it in the queue (send()).
-     */
-    /**
      * Faster readings in ride recordings (2.0.9; FastRecording, RideStore.FAST_ROW): the shown samples a recording keeps once
      * the next push confirms them. Offered only while a ride records (recording) on a link whose reads are showing; the
      * service's tick drains them (fastRecordingDrain). The reads also run with riding mode closed while a ride records, only
@@ -859,8 +855,14 @@ public final class BleController {
     private final FastRecording fastRecording=new FastRecording();
     /** When the service's ride tick last called fastRecordingTick (-1 none): a ride recording, not a charge recording or a hold. */
     private long fastRideTickMs=-1;
-    private boolean fastRideRecording(){long t=now();return fastRideTickMs>=0&&t>=fastRideTickMs&&t-fastRideTickMs<=FAST_RIDE_TICK_MS;}
-    private static final long FAST_RIDE_TICK_MS=2500;
+    private boolean fastRideRecording(){return FastRecording.rideRecording(fastRideTickMs,now());}
+    /** The reads' foreground (FastRecording.foreground): riding mode in front, or a ride recording with the reading showing. */
+    private boolean fastSpeedForeground(){return FastRecording.foreground(visible,fastRideRecording(),fastReads.showing());}
+    private boolean fastPowerForeground(){return FastRecording.foreground(visible,fastRideRecording(),fastPower.showing());}
+    /**
+     * Faster live power (FastPowerReads): this link's extra 0x72 reads between the 0x71 ones, the one it has queued but not
+     * yet sent (pump() sends or drops it) or null, and whether the battery poll's own 0x72 joined it in the queue (send()).
+     */
     private final FastPowerReads fastPower=new FastPowerReads();private byte[] fastPowerQueued;private boolean fastPowerShared;
     /** Whether 0x71 went last (they alternate). The battery poll's own 0x72 out or waiting is FastPowerReads' (other()). */
     private boolean fastSpeedLast;
@@ -957,8 +959,7 @@ public final class BleController {
     public List<RideStore.Fast> fastRecordingDrain(long mono){
         if(simulating())return Collections.emptyList();
         boolean on=fastEnabled();
-        if(!on||fastReads.stop()!=FastSpeedReads.Stop.NONE||!fastReads.showing())fastRecording.close(true);
-        if(!on||fastPower.stop()!=FastSpeedReads.Stop.NONE||!fastPower.showing())fastRecording.close(false);
+        fastRecording.keep(true,on,fastReads.stop(),fastReads.showing());fastRecording.keep(false,on,fastPower.stop(),fastPower.showing());
         fastRecording.expire(now());
         return fastRecording.drain(mono);
     }
@@ -1008,7 +1009,7 @@ public final class BleController {
         if(fastQueued!=null&&!queued(fastQueued))fastQueued=null;
         if(fastPowerQueued!=null&&!queued(fastPowerQueued))fastPowerQueued=null;
         boolean ready=fastReady();
-        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible||fastRideRecording()&&fastReads.showing(),t),powerWanted=fastPower.wanted(fastEnabled(),ready,visible||fastRideRecording()&&fastPower.showing(),t);
+        boolean wanted=fastReads.wanted(fastEnabled(),ready,fastSpeedForeground(),t),powerWanted=fastPower.wanted(fastEnabled(),ready,fastPowerForeground(),t);
         if(!fastLoop.keep(wanted||powerWanted,fastReads.outstanding()||fastPower.outstanding(),fastQueued!=null||fastPowerQueued!=null)){fastSummary(true);return;}
         // Queued, it counts as asked only when pump() sends it (its answer is due from then); a read the queue already held
         // (send()'s duplicate check) or refused is no read of ours.
@@ -1066,7 +1067,7 @@ public final class BleController {
             fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
             // A new shown speed waits for the next push in the recording (FastRecording).
             Double shownKmh=fastReads.sampleKmh();
-            if(fastRideRecording()&&shownKmh!=null&&fastReads.sampleMs()!=shownBefore)fastRecording.offerSpeed(shownKmh,fastReads.answerAskedMs(),fastReads.sampleMs());
+            if(fastRideRecording()&&!fastWriteBusy()&&shownKmh!=null&&fastReads.sampleMs()!=shownBefore)fastRecording.offerSpeed(shownKmh,fastReads.answerAskedMs(),fastReads.sampleMs());
             // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was asked
             // after the first and landed before the second; a dropped chain is one that didn't agree, and a stop is evidence.
             // Every answer's byte, sure of its band or not: one under walking pace ends the descent's moving segment.
@@ -1098,7 +1099,7 @@ public final class BleController {
             byte[] payload=f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0];
             long powerShownBefore=fastPower.sampleMs();
             fastPower.answered(f.error(),payload,telemetry.currentSignState(),now());
-            if(fastRideRecording()&&fastPower.sampleMs()>=0&&fastPower.sampleMs()!=powerShownBefore)fastRecording.offerPower(fastPower.sampleVolts(),fastPower.sampleAmps(),fastPower.sampleAskedMs(),fastPower.sampleMs());
+            if(fastRideRecording()&&!fastWriteBusy()&&fastPower.sampleMs()>=0&&fastPower.sampleMs()!=powerShownBefore)fastRecording.offerPower(fastPower.sampleVolts(),fastPower.sampleAmps(),fastPower.sampleAskedMs(),fastPower.sampleMs());
             // The check judges every answer of the layout's length (FastPowerReads shows only those near the push); a stop is
             // its evidence too.
             if(check!=null&&(power==FastPowerReads.Reply.OWN||power==FastPowerReads.Reply.SHARED)&&before==FastSpeedReads.Stop.NONE&&f.error()==0&&payload.length==FastPowerReads.LENGTH){
@@ -1191,12 +1192,12 @@ public final class BleController {
         // another read joined (a diagnostics refresh's 0x71) still goes, as that one would, just not as ours (#1027, F02).
         // Another sender's 0x71 (a refresh's, the connection's probe; or our queued one it joined that no longer goes as ours)
         // joins our read out or waits out our late window, so no two 0x71 reads cross (FastSpeedReads.other; #1032 rule 2).
-        if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),visible,now()),fastWriteBusy(),now())&&(!shared||fastReads.other(now())!=FastSpeedReads.Other.SEND)){pump();return;}}
+        if(frame==fastQueued){fastQueued=null;boolean shared=fastShared;fastShared=false;if(!fastReads.send(fastReads.wanted(fastEnabled(),fastReady(),fastSpeedForeground(),now()),fastWriteBusy(),now())&&(!shared||fastReads.other(now())!=FastSpeedReads.Other.SEND)){pump();return;}}
         else if(frame.length==7&&cmd==FastSpeedReads.CMD){fastLink();if(fastReads.other(now())!=FastSpeedReads.Other.SEND){pump();return;}}
         // The same for the extra 0x72 read, a write, no longer wanted or another 0x72 out or waiting, unless the battery poll's
         // own joined it (then it goes as the poll's would).
         boolean fastPowerOwn=false;
-        if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),visible,now())||!fastPower.free(now()))&&fastPowerOwn){pump();return;}fastPower.asked(now(),fastPowerShared);fastPowerShared=false;}
+        if(frame==fastPowerQueued){fastPowerQueued=null;fastPowerOwn=!fastPowerShared;if((fastWriteBusy()||!fastPower.wanted(fastEnabled(),fastReady(),fastPowerForeground(),now())||!fastPower.free(now()))&&fastPowerOwn){pump();return;}fastPower.asked(now(),fastPowerShared);fastPowerShared=false;}
         // The battery poll's own 0x72 never crosses a faster one (FastPowerReads.other; #1032 rule 3). While the extra one is
         // out it joins that one (its reply goes on to the readings as the poll's would; review of 90cc5cc, F05), and the joined
         // poll's read counts for the read policy from here. While a faster one waits for its late answer it doesn't go, and
@@ -1212,7 +1213,7 @@ public final class BleController {
         writing=true;if(mutation!=null&&Arrays.equals(frame,mutation.bytes)){mutation.sent=true;mutation.sentMs=now();long token=mutation.token;int s=generation;handler.postDelayed(()->mutationTimeout(s,token),6500);}
         // Every PIN read is counted on its link and its timeout noted, so a late answer to it is known (#964 review).
         if(cmd==0x7a){int link=generation;long read=pinReadSequence+1;pinReads.sent(read,link);handler.postDelayed(()->{if(link==generation)pinReads.timedOut(read,now());},4500);}
-        if(cmd==0x7a){pinReadPending=true;pinReadToken=mutation!=null&&mutation.ack?mutation.token:0;int s=generation;long request=++pinReadSequence;handler.postDelayed(()->{if(s==generation&&request==pinReadSequence&&pinReadPending){pinReadPending=false;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.TIMEOUT,-1,null,null,4500);pinReadMissing();endHeld(PinReadHold.End.READ_TIMED_OUT);}},4500);}
+        if(cmd==0x7a){pinReadPending=true;fastRecording.write(now());pinReadToken=mutation!=null&&mutation.ack?mutation.token:0;int s=generation;long request=++pinReadSequence;handler.postDelayed(()->{if(s==generation&&request==pinReadSequence&&pinReadPending){pinReadPending=false;logCommand(CommandLog.Kind.READ,null,"pin",-1,CommandLog.Outcome.TIMEOUT,-1,null,null,4500);pinReadMissing();endHeld(PinReadHold.End.READ_TIMED_OUT);}},4500);}
         // The extra reads' frames (several a second) are counted in one line instead (fastSummary), so the activity keeps its history.
         if(!ScooterCommands.sensitiveCommand(cmd)&&!(cmd==FastSpeedReads.CMD&&fastLoop.running())&&!fastPowerOwn)event(String.format(Locale.ROOT,"Send 0x%02X (%d bytes)",cmd,frame.length));
         int result;if(Build.VERSION.SDK_INT>=33)result=gatt.writeCharacteristic(writer,frame,type);else{writer.setWriteType(type);writer.setValue(frame);result=gatt.writeCharacteristic(writer)?0:-1;}
@@ -1853,9 +1854,10 @@ public final class BleController {
     public void profileSelected(){ScooterProfiles.Profile p=profiles.active();if(test!=null&&!test.terminal()&&(p==null||!p.id.equals(test.profileId))){test.onProfileSwitch(now());event("Guided test interrupted");changed();}}
     /**
      * A scooter switch (My scooters' Use, Find at a new address, an owner import, forgetting the current scooter): the
-     * timeout tally starts again for a different profile (FindNearby.Timeouts.active), then profileSelected().
+     * timeout tally starts again for a different profile (FindNearby.Timeouts.active), any faster readings held for a
+     * recording are dropped (a profile change; ScooterService refuses one while a ride records), then profileSelected().
      */
-    public void scooterSwitched(){ScooterProfiles.Profile p=profiles.active();timeouts.active(p==null?null:p.id);profileSelected();}
+    public void scooterSwitched(){ScooterProfiles.Profile p=profiles.active();timeouts.active(p==null?null:p.id);fastRecording.clear();profileSelected();}
     /** What an unfinished test needs now; null when it no longer exists. Never writes. */
     public GuidedTest.Review reviewTest(String testId){
         TestJournal.Entry e=testJournal.find(testId);if(e==null)return null;ScooterProfiles.Profile p=profile();
@@ -1943,6 +1945,8 @@ public final class BleController {
         CapabilityResolver.Decision again=check(request);
         if(!again.available()){if(request.feature.equals("pin"))Arrays.fill(bytes,(byte)0);refused(request,again);return completed(completion,false);}
         String key=request.feature;
+        // No recorded faster reading comes from a read that crossed this write (FastRecording.write).
+        fastRecording.write(now());
         mutation=new Mutation(key,bytes[3]&255,target,++mutationSequence);Mutation pending=mutation;mutation.time=time;mutation.logTime=logTime;mutation.logOffset=logOffset;mutation.bytes=bytes;mutation.request=request;mutation.variant=variant;mutation.completion=completion;mutation.sentHook=sent;
         message=applying(key);changed();send(bytes);
         return mutation==pending;

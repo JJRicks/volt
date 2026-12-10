@@ -17,8 +17,12 @@ import java.util.List;
  * - A sample no push judged within its kind's push freshness plus a second (SPEED_EXPIRE_MS, POWER_EXPIRE_MS) is dropped.
  * - At most one sample per MIN_SPACING_MS per kind (5 a second) is taken, and at most PENDING_MAX wait per kind.
  * - clear() drops everything waiting and confirmed (ride start and stop, a gap or heartbeat tick, a profile change).
- *   close() also refuses the kind for the rest of the link (a stop, a watch strike, the switch turned off); open() (a new
- *   link) takes samples again. Nothing already drained is ever taken back: rows written stay.
+ *   close() also refuses the kind for the rest of the link (a stop, a watch strike, the switch turned off; keep() decides);
+ *   open() (a new link) takes samples again. Nothing already drained is ever taken back: rows written stay.
+ * - No sample from a read that crossed a write (spec case 16): one asked at or before the latest write's start (write()) is
+ *   refused, and BleController offers none while a write is in flight. The reads themselves pause for writes as before.
+ * - The reads run with riding mode closed only while a ride records, and only for readings already showing (foreground();
+ *   owner, Dec 9 2026, Q1): a scooter being checked shows nothing, so its check stays riding-mode-only.
  */
 final class FastRecording {
     static final long SPEED_EXPIRE_MS = FastSpeedReads.PUSH_FRESH_MS + 1000;
@@ -27,6 +31,16 @@ final class FastRecording {
     static final int PENDING_MAX = FastVerify.PENDING_MAX;
     /** Confirmed samples older than this against the newest drain are never kept (RideStore.FAST_MAX_AGE_MS). */
     static final long CONFIRMED_MAX_AGE_MS = RideStore.FAST_MAX_AGE_MS;
+    /** A ride counts as recording this long after the service's ride tick last said so (the tick runs each second). */
+    static final long RIDE_TICK_MS = 2500;
+
+    /** Whether a ride records now: its tick (ms, -1 none or ended) came within RIDE_TICK_MS. Never a charge recording. */
+    static boolean rideRecording(long tickMs, long nowMs) { return tickMs >= 0 && nowMs >= tickMs && nowMs - tickMs <= RIDE_TICK_MS; }
+    /**
+     * The reads' "foreground" (FastSpeedReads.wanted, FastPowerReads.wanted): riding mode in front, or a ride recording with
+     * this reading showing. A reading being checked (showing false) reads only with riding mode in front.
+     */
+    static boolean foreground(boolean visible, boolean rideRecording, boolean showing) { return visible || rideRecording && showing; }
 
     private static final class Pending {
         final double first, second; final long askMs, landMs;
@@ -43,15 +57,21 @@ final class FastRecording {
         }
     }
     private final Kind speed = new Kind(), power = new Kind();
-    private long confirmedCount, droppedCount, expiredCount;
+    private long confirmedCount, droppedCount, expiredCount, crossedCount;
+    /** When the latest write started (ms), or MIN_VALUE: a read asked at or before it crossed it. */
+    private long writeMs = Long.MIN_VALUE;
+
+    /** A write (a setting, Lock, range follow, keep-on) started at ms: samples from reads asked by then are never taken. */
+    void write(long ms) { writeMs = Math.max(writeMs, ms); }
+    private boolean crossed(long askMs) { if (writeMs != Long.MIN_VALUE && askMs <= writeMs) { crossedCount++; return true; } return false; }
 
     /** A new shown speed sample (km/h) that was asked at askMs and landed at landMs; false when it isn't taken. */
     boolean offerSpeed(double kmh, long askMs, long landMs) {
-        return RideStore.fastSpeed(kmh) && speed.take(new Pending(kmh, Double.NaN, askMs, landMs));
+        return RideStore.fastSpeed(kmh) && !crossed(askMs) && speed.take(new Pending(kmh, Double.NaN, askMs, landMs));
     }
     /** A new shown power sample (volts, amps). */
     boolean offerPower(double volts, double amps, long askMs, long landMs) {
-        return RideStore.fastVoltage(volts) && RideStore.fastCurrent(amps) && power.take(new Pending(volts, amps, askMs, landMs));
+        return RideStore.fastVoltage(volts) && RideStore.fastCurrent(amps) && !crossed(askMs) && power.take(new Pending(volts, amps, askMs, landMs));
     }
     /** A speed push (km/h) at ms judges every sample waiting that landed before it. */
     void speedPush(double kmh, long ms) {
@@ -102,6 +122,13 @@ final class FastRecording {
     void clear() { speed.clear(); power.clear(); }
     /** Drops the kind's samples and takes none for the rest of the link (a stop, a watch strike, the switch off). */
     void close(boolean isSpeed) { Kind k = isSpeed ? speed : power; k.clear(); k.closed = true; }
+    /**
+     * Each tick, before drain: a kind whose reads stopped on this link (DISAGREES, MISSES, REFUSED, LAYOUT), that isn't
+     * showing (a scooter being checked, a watch strike, a demotion) or with the switch off is closed (spec case 2).
+     */
+    void keep(boolean isSpeed, boolean enabled, FastSpeedReads.Stop stop, boolean showing) {
+        if (!enabled || stop != FastSpeedReads.Stop.NONE || !showing) close(isSpeed);
+    }
     /** A new link: everything dropped, both kinds taken again. */
     void open() { clear(); speed.closed = false; power.closed = false; }
     boolean closed(boolean isSpeed) { return (isSpeed ? speed : power).closed; }
@@ -109,4 +136,5 @@ final class FastRecording {
     long confirmed() { return confirmedCount; }
     long dropped() { return droppedCount; }
     long expired() { return expiredCount; }
+    long crossed() { return crossedCount; }
 }
