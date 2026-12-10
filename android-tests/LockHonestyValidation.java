@@ -379,6 +379,7 @@ public final class LockHonestyValidation extends ValidationPart {
         require(bitmap != null, "screenshot");
         File image = new File(evidence, file + ".png");
         try (FileOutputStream out = new FileOutputStream(image)) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
+        TextCensus.write(runner(), image);
         screenshots.add(image.getName());
     }
 
