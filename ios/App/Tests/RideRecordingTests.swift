@@ -1135,6 +1135,39 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(s.stopReason?.hasPrefix("AUTO_QUIET_DISCONNECT"), true, "Saved automatically")
         XCTAssertFalse(later.staleRetry)
     }
+
+    /// #1082 r1: while a failed Stop waits on Retry save the automatic ends rest (ScooterService.observeRideAutoStop resets
+    /// its policy while recordingError is set), so ten still minutes and a suspension past them end nothing; Retry save is
+    /// the rider's stop at the tap, after nothing more was written.
+    func testAFailedStopRestsTheAutomaticEndsUntilRetrySave() throws {
+        let base: Int64 = 1_800_000_000_000
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 120)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        let journal = root.appendingPathComponent("rides/\(id).csv")
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: journal.path)
+        XCTAssertEqual(model.rides.stop(), .notStopped, "fixture: the stop can't be written")
+        XCTAssertEqual(model.rides.pause, .saveFailed)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path)
+        let held = try String(contentsOf: journal, encoding: .utf8)
+        // Standing still, linked, past the no-motion rule's ten minutes; then suspended past any deadline it could have had.
+        ride(seconds: 11 * 60, speedTenths: 0)
+        XCTAssertTrue(model.rides.recording, "no automatic end while Retry save waits")
+        clock.advance(15 * 60_000)
+        model.rides.linkChanged()
+        settle()
+        XCTAssertTrue(model.rides.recording, "nor an overdue one on the next wake")
+        XCTAssertEqual(try String(contentsOf: journal, encoding: .utf8), held, "nothing written meanwhile")
+        let tap = base + clock.nowMs
+        XCTAssertEqual(model.rides.stop(), .stopped, "Retry save")
+        settle()
+        let s = try XCTUnwrap(try savedRides().first { $0.id == id })
+        XCTAssertEqual(s.stopReason ?? "", "", "the rider's own stop, not an automatic end")
+        XCTAssertEqual(s.endWallMs, tap, "at the Retry save's tap, as Android's stopRide")
+    }
 }
 
 /// ActivityKit as the tests see it: what is up, and every start, update and end.

@@ -85,7 +85,9 @@ final class RideController: ObservableObject {
     /// Queue-only: the library and its recorder.
     private(set) var library: RideLibrary?
     private var recorder: RideRecorder?
-    /// Queue-only: a write failed; ticks write nothing until a Stop saves (ScooterService.recordingError).
+    /// Queue-only: saving is paused, a frame's write (storage full) or a stop's (Retry save) failed: until a stop saves,
+    /// ticks write nothing (no frame, gap, heartbeat or fast row) and the automatic ends rest (ScooterService's tick and
+    /// observeRideAutoStop, both inside `recordingError == null`; #1082 r1).
     private var queueError: String?
     /// Queue-only: a write failed since the last good stop, so the journal's tail may be torn.
     /// Queue-only: the link as the automatic ends last observed it (for a countdown that fell due while suspended).
@@ -309,7 +311,7 @@ final class RideController: ObservableObject {
                 return asStale ? try recorder.finishRecoveredAsStale(nowWallMs: wall, phoneKm: phoneSavedKm())
                     : try recorder.stop(reason: "", wallMs: wall, monoMs: now, phoneKm: phoneSavedKm(), riderHold: riderHold)
             }
-            catch { recorder.repairBeforeStop = true; failed = true; return nil }
+            catch { stopWriteFailed(recorder); failed = true; return nil }
         }
         if failed {
             stopFailed()
@@ -342,6 +344,14 @@ final class RideController: ObservableObject {
     private func answerWaiters() { let w = openWaiters; openWaiters = []; w.forEach { $0() } }
     /// Automatic copies (RideAutoExportRunner): each kept ride's Everything file into the chosen folder.
     lazy var autoExport = RideAutoExportRunner(settings: settings, source: autoExportSource())
+
+    /// Queue-only, at once where a stop's write failed (so no step queued after it records): the journal's tail may be
+    /// torn, and saving is paused as for storage full (queueError) until a stop saves. Android sets recordingError in the
+    /// same catch, and its tick then writes nothing.
+    private func stopWriteFailed(_ recorder: RideRecorder?) {
+        recorder?.repairBeforeStop = true
+        queueError = L.rideSaveFailed
+    }
 
     /// ScooterService.stopRide's IOException, on any stop path: the ride stays, its error says so, and End becomes
     /// Retry save.
@@ -477,7 +487,7 @@ final class RideController: ObservableObject {
             do {
                 return try recorder?.runPostedChargeEnd(profile: f.profile, live: f.liveCharging, readingMono: f.chargingMono,
                                                         movingFast: f.movingFast, nowMs: now, wallMs: wall, phoneKm: phoneSavedKm())
-            } catch { recorder?.repairBeforeStop = true; failed = true; return nil }
+            } catch { stopWriteFailed(recorder); failed = true; return nil }
         }
         if failed { stopFailed(); return }
         if let outcome {
@@ -800,6 +810,8 @@ final class RideController: ObservableObject {
                 return
             }
             var wrote: String?
+            // Saving paused (storage full, or a failed stop waiting on Retry save): no frame, gap or heartbeat, as
+            // ScooterService writes nothing while recordingError is set (#1082 r1).
             if queueError == nil {
                 do { try recorder.record(wallMs: wall, monoMs: now, link: f.link, metrics: f.metrics, fast: fast) }
                 catch { queueError = L.ridePausedStorage; recorder.repairBeforeStop = true; wrote = queueError }
@@ -809,7 +821,7 @@ final class RideController: ObservableObject {
             lastLink = f.link
             var outcome: RideRecorder.StopOutcome?
             do { outcome = try recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link, phoneKm: phoneSavedKm()) }
-            catch { recorder.repairBeforeStop = true; DispatchQueue.main.async { [self] in stopFailed() } }
+            catch { stopWriteFailed(recorder); DispatchQueue.main.async { [self] in stopFailed() } }
             let counting: Bool = outcome == nil && recorder.autoStop?.nextDeadline != nil
             let deadlineWall: Int64? = counting ? recorder.autoStop?.nextDeadline.map { wall + ($0 - now) } : nil
             let countdownReason: String? = counting ? recorder.countdownReason : nil
@@ -834,7 +846,7 @@ final class RideController: ObservableObject {
         guard let recorder, let last = lastLink, queueError == nil else { return nil }
         do { return try recorder.overdueStop(nowMs: now, wallMs: wall, lastLink: last, phoneKm: phoneSavedKm()) }
         catch {
-            recorder.repairBeforeStop = true
+            stopWriteFailed(recorder)
             DispatchQueue.main.async { [self] in stopFailed() }
             return nil
         }
