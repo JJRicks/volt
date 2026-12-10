@@ -1652,6 +1652,14 @@ public final class ChargeSessionStore {
     }
     /** Private restore staging only: the header names the destination scooter, samples are unchanged. Backups hold plain journals. */
     static void reassignJournal(File source,String profile)throws IOException{
+        byte[] mapped=reassigned(source,profile);File temporary=new File(source.getPath()+".mapping");
+        try(FileOutputStream out=new FileOutputStream(temporary)){out.write(mapped);out.getFD().sync();}
+        try{temporary.setLastModified(source.lastModified());if(!profile.equals(inspectJournal(temporary).profile)||!temporary.renameTo(source))throw new IOException("Could not associate the restored charge.");}
+        catch(IOException failure){temporary.delete();throw failure;}
+    }
+    /** The bytes reassignJournal writes for `profile`, written nowhere: a charge this phone has is compared as it would be
+     * restored, without a copy in the stage (#1042 r1 F03, Android's port). */
+    static byte[] reassigned(File source,String profile)throws IOException{
         if(profile==null||!profile.matches("[A-Za-z0-9_-]{1,128}"))throw new IOException("Choose a destination scooter.");
         if(compressed(source))throw new IOException("The backup contains an unreadable charge.");
         inspectJournal(source);byte[] bytes=java.nio.file.Files.readAllBytes(source.toPath());int end=0;
@@ -1659,10 +1667,9 @@ public final class ChargeSessionStore {
         if(end>=bytes.length||end>512)throw new IOException("The backup contains an unreadable charge.");
         String[] header=new String(bytes,0,end,StandardCharsets.UTF_8).split(",",-1);
         if(header.length!=5)throw new IOException("The backup contains an unreadable charge.");
-        header[1]=profile;File temporary=new File(source.getPath()+".mapping");
-        try(FileOutputStream out=new FileOutputStream(temporary)){out.write(String.join(",",header).getBytes(StandardCharsets.UTF_8));out.write(bytes,end,bytes.length-end);out.getFD().sync();}
-        try{temporary.setLastModified(source.lastModified());if(!profile.equals(inspectJournal(temporary).profile)||!temporary.renameTo(source))throw new IOException("Could not associate the restored charge.");}
-        catch(IOException failure){temporary.delete();throw failure;}
+        header[1]=profile;byte[] head=String.join(",",header).getBytes(StandardCharsets.UTF_8);
+        byte[] out=new byte[head.length+bytes.length-end];System.arraycopy(head,0,out,0,head.length);System.arraycopy(bytes,end,out,head.length,bytes.length-end);
+        return out;
     }
     private static void writePauses(Writer out,Session session,long kind) throws IOException {
         int count=0;
