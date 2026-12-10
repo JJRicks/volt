@@ -146,7 +146,16 @@ final class AppModel: ObservableObject {
         // running by then stops, as for any recording (a retried open can land mid-check, #788 r2 P3).
         rides.onRecovered = { [weak self] _, _ in self?.connection?.syncRecording(); self?.stopCheckForRecording() }
         // Every recording that starts or ends, by any path, sets the gate's recording flag at once (BleController's).
-        rides.onRecordingFlag = { [weak self] in self?.connection?.syncRecording() }
+        rides.onRecordingFlag = { [weak self] in
+            guard let self else { return }
+            self.connection?.syncRecording()
+            // Faster readings in ride recordings: a start drops what the link held; an end stops the offers, and the reads
+            // riding mode doesn't hold stop within SHOWN_HOLD_MS (ScooterService's beginRide and stop).
+            if let s = self.connection?.session { if self.rides.recording { s.fastRecordingClear() } else { s.fastRecordingEnded() } }
+        }
+        rides.fastDrain = { [weak self] mono in self?.connection?.session?.fastRecordingDrain(mono) ?? [] }
+        rides.fastClear = { [weak self] in self?.connection?.session?.fastRecordingClear() }
+        rides.fastTick = { [weak self] in self?.connection?.session?.fastRecordingTick() }
         rides.backgroundTime = { [weak self] in self?.holdBackgroundTime }
         rides.onAutoEnded = { [weak self] in self?.rideEndedAutomatically($0) }
         wirePhoneSaving() // a phone ride's save is one of the work reasons (AppModel+Rides.swift)
