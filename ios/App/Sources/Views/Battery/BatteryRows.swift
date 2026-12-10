@@ -58,9 +58,13 @@ struct BatterySummaryCard: View {
 
     private func figures(_ level: Int, _ r: DashboardReadings) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            // The language's percent template says where the smaller sign sits (HubBatterySummary.large(Fmt.percent)):
+            // "74%" in English, "%74" in Turkish (#1036 r1 F03).
+            let parts = BatteryCellLook.percentParts(level)
             HStack(alignment: .firstTextBaseline, spacing: 1) {
-                Text("\(level)").font(VoltType.summaryLevel.font).monospacedDigit()
-                Text("%").font(VoltType.summaryLevelSign.font)
+                if !parts.before.isEmpty { Text(parts.before).font(VoltType.summaryLevelSign.font) }
+                Text(parts.amount).font(VoltType.summaryLevel.font).monospacedDigit()
+                if !parts.unit.isEmpty { Text(parts.unit).font(VoltType.summaryLevelSign.font) }
             }
             // A last-seen level is drawn muted (HubBatterySummary: soc.live ? text : muted).
             .foregroundStyle(r.batteryLive ? VoltPalette.text : VoltPalette.muted)
@@ -77,15 +81,24 @@ struct BatterySummaryCard: View {
 
     private func facts(_ r: DashboardReadings) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let health = health(r) { fact(L.healthCompact, "\(health)%") }
+            if let health = health(r) { fact(L.healthCompact, BatterySummaryCard.percent(health)) }
             if r.temperature.live, let t = r.temperature.text { fact(L.packTemperatureCompact, t) }
             if r.batteryLive, let charging = r.charging {
                 // The state line is muted like the rest of the column (HubBatterySummary.java:69).
-                Text(charging ? (limit.map { L.batteryChargingTo("\($0)%") } ?? L.charging) : L.batteryNotCharging)
+                Text(BatterySummaryCard.stateLine(charging: charging, limit: limit))
                     .font(VoltType.summaryLine.font)
                     .foregroundStyle(VoltPalette.muted)
             }
         }
+    }
+
+    /// A level, health or charge target through the language's percent template (Fmt.percent): "97%", "%97" in
+    /// Turkish, "97 %" in German (#1036 r1 F03).
+    static func percent(_ n: Int) -> String { L.percentText(String(n)) }
+
+    /// The state line: "Charging to 80%" with a known charge target, "Charging", or "Not charging".
+    static func stateLine(charging: Bool, limit: Int?) -> String {
+        charging ? (limit.map { L.batteryChargingTo(percent($0)) } ?? L.charging) : L.batteryNotCharging
     }
 
     /// "Health 97%": the name and the value both muted and regular, 5 dp apart (HubBatterySummary.fact, FACT_GAP_DP).

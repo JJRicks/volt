@@ -207,7 +207,7 @@ struct DiagnosticsPreview: View {
 
     var body: some View {
         let bytes = file.utf8.count
-        let size = bytes < 1024 ? L.reportSizeBytes(bytes) : L.reportSizeKb(String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), Double(bytes) / 1024))
+        let size = bytes < 1024 ? L.reportSizeBytes(bytes) : L.reportSizeKb(Fmt.decimal(.root, Double(bytes) / 1024, 1))
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(L.reportDiagnosticsTitle).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)

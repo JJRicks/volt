@@ -115,6 +115,12 @@ final class HomeWidgets {
                 last.photo = pictured
                 due = true
             }
+            // A forced write (Volt leaving) words the kept snapshot in the language shown now: a language switch
+            // meanwhile reaches the lock's words, the titles, "last seen" and the percent sign (#1036 r1 F07).
+            if force {
+                let reworded = HomeWidgets.reworded(last)
+                if reworded != last { last = reworded; due = true }
+            }
             if due { write(last, nowMs: nowMs) }
             return
         }
@@ -252,12 +258,54 @@ final class HomeWidgets {
             lock: lockPart(state.lockBar),
             seen: heard.map { seenParts($0, now: now) } ?? [],
             photo: photo, photoLabel: photoLabel,
-            words: VoltWidgetSnapshot.Words(battery: TextCatalog.string("dashboard_battery"),
-                                            charging: TextCatalog.string("dashboard_charging"),
-                                            lock: TextCatalog.string("dashboard_model_type_lockbar"),
-                                            lockOpens: TextCatalog.string("dashboard_model_type_lockbar"),
-                                            none: L.noReading, lastKnown: L.lastKnown),
+            words: words(),
             lockFreshUntil: live ? now.addingTimeInterval(Double(min(freshForMs, lockFreshMs)) / 1000) : nil)
+    }
+
+    /// The widgets' own words (the cells' titles, the dash, "last known") in the language shown now.
+    static func words() -> VoltWidgetSnapshot.Words {
+        VoltWidgetSnapshot.Words(battery: TextCatalog.string("dashboard_battery"), charging: TextCatalog.string("dashboard_charging"),
+                                 lock: TextCatalog.string("dashboard_model_type_lockbar"),
+                                 lockOpens: TextCatalog.string("dashboard_model_type_lockbar"), none: L.noReading, lastKnown: L.lastKnown)
+    }
+
+    /// A kept snapshot (the real scooter's, while a simulation or no link runs) worded again in the language shown now,
+    /// from what it holds: the lock's words by its state, the titles, "last seen" from when it was heard (as written
+    /// then), the level's percent sign, and the range line with VoiceOver's sentences from their source (#1036 r2 F03;
+    /// an older snapshot without one keeps its line and sentences). The charging view's words wait for the next real
+    /// snapshot.
+    static func reworded(_ s: VoltWidgetSnapshot) -> VoltWidgetSnapshot {
+        var out = s
+        out.words = words()
+        out.lock.words = lockWords(s.lock.state)
+        if let heard = s.seen.first?.from { out.seen = seenParts(heard, now: s.written) }
+        if let level = s.battery.percent {
+            let parts = BatteryCellLook.percentParts(BatteryCellLook.rounded(level))
+            out.battery.before = parts.before
+            out.battery.unit = parts.unit
+        } else {
+            out.battery.amount = L.noReading
+        }
+        if let source = s.battery.source {
+            let range = rangeRungs(source)
+            out.battery.line = line(range, charging: source.charging)
+            out.battery.spoken = spoken(s.battery.percent, range: range, rangeLive: source.rangeLive, charging: source.charging, live: true)
+            out.battery.spokenStale = spoken(s.battery.percent, range: range, rangeLive: source.rangeLive, charging: source.charging,
+                                             live: false)
+        }
+        return out
+    }
+
+    /// The range line's rungs as Home's battery card says them, from a battery part's source ([] with no range).
+    static func rangeRungs(_ source: VoltWidgetSnapshot.Source) -> [String] {
+        guard let km = source.rangeKm else { return [] }
+        let range = ReadingValue(number: nil, unit: "", raw: km, live: source.rangeLive)
+        return DashboardReadings.shownRange(range, units: source.units).text.map(BatteryCellLook.rangeRungs) ?? []
+    }
+
+    /// The battery cell's line: Charging while charging, else the range's rungs.
+    static func line(_ range: [String], charging: Bool) -> [String] {
+        charging ? [BatteryCellLook.line(charging: true, detail: "")] : range
     }
 
     /// The battery cell's part (BatteryWidget): the level, its words and colours, charging or `charging: false` (the
@@ -274,12 +322,14 @@ final class HomeWidgets {
         }
         return VoltWidgetSnapshot.Battery(
             percent: level, before: parts.before, amount: parts.amount, unit: parts.unit,
-            line: charging ? [BatteryCellLook.line(charging: true, detail: "")] : range,
+            line: line(range, charging: charging),
             light: paints(true, dark: false), dark: paints(true, dark: true),
             lightStale: paints(false, dark: false), darkStale: paints(false, dark: true),
             spoken: spoken(percent, range: range, rangeLive: r.range.live, charging: charging, live: true),
             spokenStale: spoken(percent, range: range, rangeLive: r.range.live, charging: charging, live: false),
-            live: r.batteryLive)
+            live: r.batteryLive,
+            source: VoltWidgetSnapshot.Source(rangeKm: r.range.text == nil ? nil : r.range.raw, units: state.units,
+                                              rangeLive: r.range.live, charging: charging))
     }
 
     /// The battery as Home's cell says it (BatteryCellView): the range with its own freshness, so a kept range beside a
@@ -304,9 +354,18 @@ final class HomeWidgets {
     /// The lock bar's state as last known: Locked, Unlocked, or the dash (never guessed; SettingTileWords.lock).
     static func lockPart(_ bar: ControlPanel.LockBar) -> VoltWidgetSnapshot.Lock {
         switch bar.state {
-        case .locked: return .init(state: .locked, words: L.locked, live: bar.live)
-        case .unlocked: return .init(state: .unlocked, words: L.unlocked, live: bar.live)
-        case .unknown: return .init(state: .unknown, words: L.noReading, live: bar.live)
+        case .locked: return .init(state: .locked, words: lockWords(.locked), live: bar.live)
+        case .unlocked: return .init(state: .unlocked, words: lockWords(.unlocked), live: bar.live)
+        case .unknown: return .init(state: .unknown, words: lockWords(.unknown), live: bar.live)
+        }
+    }
+
+    /// A lock state's words: Locked, Unlocked or the dash.
+    static func lockWords(_ state: VoltWidgetSnapshot.Lock.State) -> String {
+        switch state {
+        case .locked: return L.locked
+        case .unlocked: return L.unlocked
+        case .unknown: return L.noReading
         }
     }
 

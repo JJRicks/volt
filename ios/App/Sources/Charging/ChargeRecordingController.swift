@@ -57,8 +57,10 @@ final class ChargeRecordingController: ObservableObject {
         var automatic: Bool { labelSource != nil }
     }
     /// Android's chargeStatus: the last outcome or refusal, in words; and whether it is the outcome of the recording that
-    /// just ended (chargeStatusIsOutcome).
-    @Published private(set) var statusText: String = L.chargeNone
+    /// just ended (chargeStatusIsOutcome). Before either, "No charge recording yet", worded when read so it follows a
+    /// language switch (#1036 r2 sweep).
+    var statusText: String { statusWords ?? L.chargeNone }
+    @Published private var statusWords: String?
     @Published private(set) var statusIsOutcome = false
     /// What the saved charges teach (Android's chargeSnapshot), and a count that moves whenever it is replaced.
     @Published private(set) var snapshot: Store.Snapshot?
@@ -398,7 +400,7 @@ final class ChargeRecordingController: ObservableObject {
         else if reason == .error { words = L.chargeStorageError }
         else if reason == .limit { words = L.chargeLimitReached }
         else { words = L.chargeStoppedReason(L.chargeStopLabel(reason)) }
-        statusText = words
+        statusWords = words
         statusIsOutcome = true
         active = nil
         historyRevision += 1
@@ -406,7 +408,7 @@ final class ChargeRecordingController: ObservableObject {
         onRecordingChanged?()
     }
 
-    private func setStatus(_ words: String) { statusText = words; statusIsOutcome = false }
+    private func setStatus(_ words: String) { statusWords = words; statusIsOutcome = false }
 
     /// ScooterService.chargeCaptureStatus: the running recording's line, else the last status.
     func statusLine() -> String {

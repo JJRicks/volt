@@ -198,6 +198,33 @@ class WidgetTableTest(unittest.TestCase):
         self.assertIn("en", gen_ios_catalog.enabled_languages())
 
 
+class InfoPlistTableTest(unittest.TestCase):
+    """The app's InfoPlist table and both Info.plists' CFBundleLocalizations (the committed tree's)."""
+    CATALOG = json.load(open(os.path.join(gen_ios_catalog.ROOT, gen_ios_catalog.CATALOG), encoding="utf-8"))
+
+    def test_carries_each_usage_description_in_the_switched_on_languages_that_have_it(self):
+        catalog = json.loads(json.dumps(self.CATALOG))
+        catalog["strings"]["ios_permission_camera"]["localizations"]["de"] = {
+            "stringUnit": {"state": "translated", "value": "Kamera"}}
+        table = gen_ios_catalog.infoplist_table(catalog, ["en", "de"])
+        self.assertEqual(list(table["strings"]), list(gen_ios_catalog.INFOPLIST_KEYS))
+        self.assertEqual(sorted(table["strings"]["NSCameraUsageDescription"]["localizations"]), ["de", "en"])
+        self.assertEqual(list(gen_ios_catalog.infoplist_table(catalog, ["en"])["strings"]["NSCameraUsageDescription"]
+                              ["localizations"]), ["en"], "a language that isn't switched on is left out")
+
+    def test_refuses_english_that_differs_from_info_plist(self):
+        catalog = json.loads(json.dumps(self.CATALOG))
+        catalog["strings"]["ios_permission_motion"]["localizations"]["en"]["stringUnit"]["value"] = "Something else."
+        with self.assertRaises(gen_ios_catalog.Problem) as caught:
+            gen_ios_catalog.infoplist_table(catalog, ["en"])
+        self.assertIn("NSMotionUsageDescription", str(caught.exception))
+
+    def test_both_info_plists_declare_the_switched_on_languages(self):
+        gen_ios_catalog.check_plist_languages(gen_ios_catalog.enabled_languages())
+        with self.assertRaises(gen_ios_catalog.Problem):
+            gen_ios_catalog.check_plist_languages(["en"])
+
+
 class EnglishCheckTest(unittest.TestCase):
     def flagged(self, source):
         with tempfile.NamedTemporaryFile("w", suffix=".swift", delete=False) as f:

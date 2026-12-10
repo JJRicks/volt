@@ -9,8 +9,7 @@
 // ios/Parity/text-v1.json holds Java's output for every formatted key and plural in every language, and the tests
 // replay it here.
 //
-// Only English is switched on. The other ten languages are in the catalog and tested, and the language lane switches
-// them on (enabledLanguages) after it translates the iPhone-only keys.
+// All of Android's languages are switched on (enabledLanguages), the same eleven as Android's res/xml/locales_config.xml.
 
 import Foundation
 
@@ -31,8 +30,9 @@ extension UInt8: TextArgument { public var textArg: TextArg { .number(Int64(self
 extension TextArg: TextArgument { public var textArg: TextArg { self } }
 
 public enum TextCatalog {
-    /// The languages the app offers. English only until the language lane switches the others on.
-    public static let enabledLanguages: [String] = ["en"]
+    /// The languages the app offers: Android's shipped ones (l10n/lang/*.tsv, beta or stable), in AppLanguages.tags'
+    /// order, English first. gen_ios_catalog.py reads this list for the widget extension's table and Info.plist's.
+    public static let enabledLanguages: [String] = ["en", "de", "fr", "it", "nl", "pl", "pt-BR", "pt-PT", "sv", "tr", "es"]
     /// The language the app shows: the one Settings › Language resolves to (AppLanguages.shown), when it is enabled,
     /// else English.
     public static var language: String {
@@ -65,14 +65,14 @@ public enum TextCatalog {
     }
 
     /// True when the catalog has the key.
-    public static func has(_ key: String) -> Bool { store.entries[key] != nil }
+    public static func has(_ key: String) -> Bool { store().entries[key] != nil }
 
     // MARK: Rendering in any language (tests, and the language lane's previews)
 
     /// The text of a key in a language: that language's text, else its parent's (shown), else English (with English
     /// plural rules), as Android serves values-pt, then res/values, for a key a language folder lacks.
     public static func render(_ key: String, language: String, quantity: Int64? = nil, args: [TextArg] = []) -> String {
-        guard let entry = store.entries[key] else {
+        guard let entry = store(language).entries[key] else {
             assertionFailure("No text catalog key \(key)")
             return key
         }
@@ -106,7 +106,7 @@ public enum TextCatalog {
     /// A formatted key's text in the shown language as a Java format template ("%1$s · net"), for ports of Java code
     /// that fill templates themselves (Fmt.compose: RideFormatted.compose). %N$@ is %N$s again, %N$lld is %N$d.
     public static func template(_ key: String, language: String = TextCatalog.language) -> String {
-        guard let entry = store.entries[key], case .text(let text)? = entry[language] ?? entry["en"] else {
+        guard let entry = store(language).entries[key], case .text(let text)? = entry[language] ?? entry["en"] else {
             assertionFailure("No text catalog string \(key)")
             return key
         }
@@ -114,20 +114,20 @@ public enum TextCatalog {
     }
 
     /// The languages in the catalog (English and the ten generated ones), switched on or not.
-    public static var catalogLanguages: [String] { store.languages }
+    public static var catalogLanguages: [String] { store().languages }
 
     /// All keys, sorted.
-    public static var keys: [String] { store.entries.keys.sorted() }
+    public static var keys: [String] { store().entries.keys.sorted() }
 
     /// True when a key is a plural.
     public static func isPlural(_ key: String) -> Bool {
-        if case .plural = store.entries[key]?["en"] { return true }
+        if case .plural = store().entries[key]?["en"] { return true }
         return false
     }
 
     /// The raw catalog value of a key in a language, nil when that language lacks it: an Apple format string, or a
     /// plural's items by CLDR category.
-    public static func value(_ key: String, language: String) -> Value? { store.entries[key]?[language] }
+    public static func value(_ key: String, language: String) -> Value? { store(language).entries[key]?[language] }
 
     /// CLDR's plural category of a whole number in one of Volt's languages (ICU's PluralRules.select, as Android picks
     /// a plural item). Integers only: Volt never passes a fraction.
@@ -207,21 +207,54 @@ public enum TextCatalog {
         var languages: [String] = []
     }
 
-    /// Read once, on first use. The file is a String Catalog stored as .json, so Xcode copies it as is: its String
-    /// Catalog compiler wants every plural to take its count from a format argument, and Android's quantity is separate.
-    static let store: Store = {
+    /// The catalog with English and `languages` (and their parents) read: the shown language by default. The file is
+    /// read on first use, and again only when a language not read yet is asked for (a language change in Settings, a
+    /// test or preview in another language). PRIMETIME-GAPS Q6: reading every language took 84 ms on an M-series Mac
+    /// (optimised; 26 ms of it JSONSerialization), English and one language 49 ms; older iPhones are slower, and the
+    /// read lands in cold launch and the Bluetooth background relaunch.
+    static func store(_ languages: String...) -> Store {
+        loader.store(languages.isEmpty ? [language] : languages)
+    }
+    private static let loader = Loader()
+
+    final class Loader: @unchecked Sendable {
+        private let lock = NSLock()
+        private var loaded: Store?
+        private var read: Set<String> = []
+
+        func store(_ wanted: [String]) -> Store {
+            var needed: Set<String> = ["en"]
+            for language in wanted {
+                needed.insert(language)
+                if let parent = TextCatalog.parents[language] { needed.insert(parent) }
+            }
+            lock.lock()
+            defer { lock.unlock() }
+            if let loaded, needed.isSubset(of: read) { return loaded }
+            needed.formUnion(read)
+            let store = TextCatalog.readFile(keeping: needed)
+            loaded = store
+            read = needed
+            return store
+        }
+    }
+
+    /// The file is a String Catalog stored as .json, so Xcode copies it as is: its String Catalog compiler wants every
+    /// plural to take its count from a format argument, and Android's quantity is separate.
+    static func readFile(keeping languages: Set<String>?) -> Store {
         guard let url = Bundle.module.url(forResource: "Volt.xcstrings", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let store = parse(data) else {
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              let store = parse(data, keeping: languages) else {
             assertionFailure("Volt.xcstrings.json is missing or unreadable")
             return Store()
         }
         return store
-    }()
+    }
 
     /// The String Catalog's JSON: strings › key › localizations › language › stringUnit.value, or
-    /// variations.plural › category › stringUnit.value.
-    static func parse(_ data: Data) -> Store? {
+    /// variations.plural › category › stringUnit.value. `keeping` (nil: all) names the languages whose values are read;
+    /// `languages` lists every language the file has either way.
+    static func parse(_ data: Data, keeping kept: Set<String>? = nil) -> Store? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let strings = root["strings"] as? [String: Any] else { return nil }
         var store = Store()
@@ -232,6 +265,8 @@ public enum TextCatalog {
                   let localizations = record["localizations"] as? [String: Any] else { continue }
             var values: [String: Value] = [:]
             for (language, rawValue) in localizations {
+                languages.insert(language)
+                if let kept, !kept.contains(language) { continue }
                 guard let object = rawValue as? [String: Any] else { continue }
                 if let unit = object["stringUnit"] as? [String: Any], let text = unit["value"] as? String {
                     values[language] = .text(text)
@@ -246,7 +281,6 @@ public enum TextCatalog {
                     }
                     values[language] = .plural(items)
                 }
-                languages.insert(language)
             }
             store.entries[key] = values
         }

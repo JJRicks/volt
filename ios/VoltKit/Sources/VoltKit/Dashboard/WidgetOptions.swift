@@ -45,7 +45,7 @@ public enum WidgetOptions {
     /// ratingLabel: "716.04 Wh · model", "650.00 Wh", or "Set comparison value".
     public static func ratingLabel(_ widget: DashboardConfig.Widget, _ d: DeviceDescriptor?) -> String {
         guard let value = rating(widget, d) else { return TextCatalog.string("dashboard_set_comparison") }
-        return TextCatalog.string("dashboard_rating_value", JavaFormat.fixed(value, 2), TextCatalog.string("units_watt_hour"),
+        return TextCatalog.string("dashboard_rating_value", Fmt.decimal(.us, value, 2), TextCatalog.string("units_watt_hour"),
                                   widget.advertisedWh == 0 ? TextCatalog.string("dashboard_rating_model") : "")
     }
 
@@ -68,7 +68,7 @@ public enum WidgetOptions {
     /// scaleSummary: a scale end in the rider's units ("25.0 mph" as the field shows a speed, else two decimals).
     public static func scaleSummary(_ widget: DashboardConfig.Widget, _ value: Double, units: String, temperature: String) -> String {
         let displayed = StatsChartRules.number(widget.metric, value, units: units, temperature: temperature)
-        let amount = widget.metric.hasSuffix("_kmh") ? GaugeScaleInput(value, displayed, decimals: 1).text : JavaFormat.fixed(displayed, 2)
+        let amount = widget.metric.hasSuffix("_kmh") ? GaugeScaleInput(value, displayed, decimals: 1).text : Fmt.decimal(.us, displayed, 2)
         return TextCatalog.string("fmt_quantity", amount, StatsChartRules.unitSymbol(StatsChartRules.unit(widget.metric, units: units, temperature: temperature)))
     }
 

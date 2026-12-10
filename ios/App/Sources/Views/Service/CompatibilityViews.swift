@@ -216,7 +216,7 @@ struct CompatibilityView: View {
         let open = expanded.contains(id)
         Button { if open { expanded.remove(id) } else { expanded.insert(id) } } label: {
             HStack(alignment: .firstTextBaseline) {
-                Text(title.uppercased()).font(VoltType.sectionLabel.font).tracking(VoltType.sectionTracking).foregroundStyle(VoltPalette.muted)
+                Text(title.uppercased(with: SearchFold.locale)).font(VoltType.sectionLabel.font).tracking(VoltType.sectionTracking).foregroundStyle(VoltPalette.muted)
                 Spacer(minLength: 8)
                 Text(open ? L.compatGroupHide : L.compatGroupShow).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText)
             }
