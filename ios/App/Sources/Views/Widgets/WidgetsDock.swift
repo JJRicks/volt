@@ -22,6 +22,17 @@ enum WidgetsDockRule {
     static let dockOrder = [HubPages.ride, HubPages.battery, HubPages.controls, HubPages.data, HubPages.lights, HubPages.service, HubPages.security]
     static let itemPt: CGFloat = 60
 
+    /// HubDock's measures (HubPages.DOCK_SIDE_DP, DOCK_PADDING_DP, DOCK_LIFT_DP; HubDock.ITEM_DP, WIDE_ITEM_DP, WIDE_SIDE_DP):
+    /// on a phone the items keep the old tab bar's place, 14 from each side plus the dock's 4 of padding, and their row is
+    /// lifted 10 over the dock's 4 above the home indicator; an item is at least 64 tall. A wide window centres the dock
+    /// with at least 24 at each side, each item at most 96 wide.
+    static let sidePt: CGFloat = 14, paddingPt: CGFloat = 4, liftPt: CGFloat = 10, itemMinPt: CGFloat = 64
+    static let wideItemPt: CGFloat = 96, wideSidePt: CGFloat = 24
+    /// Ui.nav's caption: 10 (sp) under the tile with a 5 gap, at most two lines of whole words, 2 in from each side of its
+    /// item, 3 between its lines.
+    static let caption = VoltTypeSpec(.regular, 10, .caption2)
+    static let captionGap: CGFloat = 5, captionSide: CGFloat = 2, captionLines = 2, captionLineGap: CGFloat = 3
+
     /// A subject's short name under its dock icon (hub_subject_<name>_short).
     static func shortName(_ id: String) -> String {
         let key = "hub_subject_" + id.replacingOccurrences(of: "hub.", with: "") + "_short"
@@ -35,6 +46,77 @@ enum WidgetsDockRule {
         let count = max(1, min(HubPages.subjects.count, slots - 1))
         let order = dockOrder.filter { available.contains($0) }
         return HubPages.subjects.filter { id in order.firstIndex(of: id).map { $0 < count } ?? false }
+    }
+
+    /// Whether the dock takes the wide layout: the window (not the dock) at Volt's text scale (MainActivity: expanded =
+    /// Ui.wideLayout(), WideLayout.wide).
+    static func wide(windowWidth: CGFloat, textScale: CGFloat) -> Bool {
+        windowWidth > 0 && WideLayout.wide(widthDp: Int(windowWidth), textScale: Float(textScale))
+    }
+
+    /// The subjects a dock shows: every one the iPhone has when wide (HubDock: shown = SUBJECTS), else as many as fit the
+    /// phone's room (the window less its sides and padding).
+    static func shown(windowWidth: CGFloat, wide: Bool, textScale: CGFloat, available: Set<String>) -> [String] {
+        if wide { return HubPages.subjects.filter { available.contains($0) } }
+        return subjects(width: max(0, windowWidth - 2 * sidePt - 2 * paddingPt), textScale: textScale, available: available)
+    }
+
+    /// The dock's own width: the window on a phone; wide, at most 96 an item plus its padding, never more than the window
+    /// less its 24 margins (HubDock.Dock.onMeasure, layoutParams).
+    static func width(windowWidth: CGFloat, wide: Bool, items: Int) -> CGFloat {
+        guard wide else { return windowWidth }
+        return max(0, min(wideItemPt * CGFloat(items) + 2 * paddingPt, windowWidth - 2 * wideSidePt))
+    }
+
+    /// The dock's padding at its sides: the tab bar's margin plus its padding on a phone, the padding alone when wide.
+    static func sidePadding(wide: Bool) -> CGFloat { wide ? paddingPt : sidePt + paddingPt }
+
+    /// HubPages.wideDockNames: true when every full name fits on one line in its item (the item's width less 2 a side),
+    /// so a wide dock shows full names; else every item shows its short name, keeping the row even.
+    static func wideNames(_ nameWidths: [CGFloat], room: CGFloat, items: Int) -> Bool {
+        guard items > 0 else { return false }
+        let dock = min(wideItemPt * CGFloat(items) + 2 * paddingPt, room)
+        let caption = (dock - 2 * paddingPt) / CGFloat(items) - 2 * captionSide
+        return nameWidths.allSatisfy { $0 <= caption }
+    }
+
+    /// Ui.nav's ladder (StatusRungs with maxLines 2, an icon beside it): the first rung that keeps to two lines broken only
+    /// between words in `room`; nil when none does, and the item shows its icon alone.
+    static func captionRung(_ rungs: [String], room: CGFloat, measure: (String) -> CGFloat) -> String? {
+        rungs.first { wholeLines($0, room: room, lines: captionLines, measure: measure) }
+    }
+
+    /// Whether text wraps into at most `lines` lines of `room`, breaking only at spaces (StatusRungs.wholeLines: a word
+    /// wider than the line fails, as a cut word would).
+    static func wholeLines(_ text: String, room: CGFloat, lines: Int, measure: (String) -> CGFloat) -> Bool {
+        if text.isEmpty { return true }
+        guard room > 0 else { return false }
+        var used = 1
+        var line = ""
+        for word in text.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
+            if measure(word) > room { return false }
+            let next = line.isEmpty ? word : line + " " + word
+            if measure(next) <= room { line = next; continue }
+            used += 1
+            if used > lines { return false }
+            line = word
+        }
+        return true
+    }
+
+    /// The dock's edge (HubDock: the stroke and shadow): its 1 pt hairline, the text colour over the dock's surface at .12
+    /// (light) or .14 (dark), and its elevation-8 shadow's ambient and spot strengths (the window's .12 and .36, times .35 and
+    /// .4 light, 1 and 1 dark).
+    static func hairStrength(dark: Bool) -> Double { dark ? 0.14 : 0.12 }
+    static func shadow(dark: Bool) -> (ambient: Double, spot: Double) { dark ? (0.12, 0.36) : (0.12 * 0.35, 0.36 * 0.4) }
+}
+
+/// The window's width as Home measured it (system bars included), for the dock's wide rule.
+private struct WidgetsWindowWidthKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    var widgetsWindowWidth: CGFloat {
+        get { self[WidgetsWindowWidthKey.self] }
+        set { self[WidgetsWindowWidthKey.self] = newValue }
     }
 }
 
@@ -74,6 +156,7 @@ struct WidgetsDock: View {
                 }
             }
             #endif
+            .frame(maxWidth: .infinity)
     }
 }
 
@@ -83,57 +166,119 @@ struct WidgetsDockFace: View {
     @ObservedObject var sheet: WidgetsDockSheet
     let ghost: Bool
     @EnvironmentObject private var router: Router
-    @State private var width: CGFloat = 0
+    @State private var measuredWidth: CGFloat = 0
+    @Environment(\.widgetsWindowWidth) private var windowWidth
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let registry = AreaRegistry.shared.subjects
-        let room = max(0, width - 2 * 14 - 2 * 4)
-        let shown = WidgetsDockRule.subjects(width: room, textScale: WidgetsGrid.textScale(typeSize), available: Set(registry.keys))
+        // The window as Home measured it, else (a test's bare dock) the width the dock was given.
+        let window = windowWidth > 0 ? windowWidth : measuredWidth
+        let scale = WidgetsGrid.textScale(typeSize)
+        let wide = WidgetsDockRule.wide(windowWidth: window, textScale: scale)
+        let shown = WidgetsDockRule.shown(windowWidth: window, wide: wide, textScale: scale, available: Set(registry.keys))
+        let dockWidth = WidgetsDockRule.width(windowWidth: window, wide: wide, items: shown.count + 1)
+        let side = WidgetsDockRule.sidePadding(wide: wide)
+        let itemWidth = max(0, (dockWidth - 2 * side) / CGFloat(shown.count + 1))
+        let font = WidgetsDockRule.caption.uiFont(typeSize)
+        let measure: (String) -> CGFloat = { ($0 as NSString).size(withAttributes: [.font: font]).width.rounded(.up) }
+        let fullNames = wide && WidgetsDockRule.wideNames(shown.map { measure(HubPages.title($0) ?? $0) },
+                                                          room: window - 2 * WidgetsDockRule.wideSidePt, items: shown.count + 1)
+        let room = itemWidth - 2 * WidgetsDockRule.captionSide
         VStack(spacing: 0) {
             // The grab handle (51 x 6, the outline colour): the swipe up it stands for opens the All sheet, as "All" does.
             Capsule().fill(VoltPalette.outline).frame(width: 51, height: 6).padding(.top, 4).padding(.bottom, 2)
                 .accessibilityHidden(true)
-            HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
                 ForEach(shown, id: \.self) { id in
                     if let subject = registry[id] {
-                        Button { sheet.openItem(subject.route, router: router) } label: {
-                            item(icon: HubPages.icon(id), name: WidgetsDockRule.shortName(id))
+                        let short = WidgetsDockRule.shortName(id)
+                        let name = HubPages.title(id) ?? id
+                        Button {
+                            // Ui.nav's click: the tick, then the page.
+                            VoltHaptics.tick()
+                            sheet.openItem(subject.route, router: router)
+                        } label: {
+                            item(icon: HubPages.icon(id),
+                                 caption: WidgetsDockRule.captionRung([fullNames ? name : short, short], room: room, measure: measure),
+                                 width: itemWidth)
                         }
-                        .buttonStyle(.voltRow)
-                        .accessibilityLabel(HubPages.title(id) ?? id)
+                        .buttonStyle(WidgetsDockFace.press)
+                        .accessibilityLabel(name)
                     }
                 }
-                Button { sheet.openAll() } label: { item(icon: "more", name: TextCatalog.string("hub_all")) }
-                    .buttonStyle(.voltRow)
-                    .accessibilityLabel(TextCatalog.string("hub_dock_all"))
+                let all = TextCatalog.string("hub_all")
+                Button {
+                    VoltHaptics.tick()
+                    sheet.openAll()
+                } label: {
+                    item(icon: "more", caption: WidgetsDockRule.captionRung([all], room: room, measure: measure), width: itemWidth)
+                }
+                .buttonStyle(WidgetsDockFace.press)
+                .accessibilityLabel(TextCatalog.string("hub_dock_all"))
             }
         }
-        .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 4)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, side)
+        .padding(.top, WidgetsDockRule.paddingPt)
+        .padding(.bottom, WidgetsDockRule.paddingPt + WidgetsDockRule.liftPt)
+        .frame(width: windowWidth > 0 ? dockWidth : nil)
+        .frame(maxWidth: windowWidth > 0 ? nil : .infinity)
         .background {
-            if !ghost {
-                UnevenRoundedRectangle(topLeadingRadius: WidgetsDockSheet.dockCorner, topTrailingRadius: WidgetsDockSheet.dockCorner, style: .continuous)
-                    .fill(VoltPalette.surface).ignoresSafeArea(edges: .bottom)
-                    .shadow(color: .black.opacity(WidgetsDockSheet.dockShadow), radius: 8, y: -2)
-            }
+            if !ghost { WidgetsDockEdge(wide: wide, scheme: scheme) }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
     }
 
-    private func item(icon: String, name: String) -> some View {
-        VStack(spacing: 6) {
-            Group {
-                if icon == "more" { Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold)) }
-                else { VoltLineIcon(key: icon, size: 20, fallback: CleanSubjectsList.symbol(icon)) }
+    /// Ui.nav's press: the accent at 30/255 in the item's 18 pt corners, and Ui.pressFeedback's 98%.
+    static let press = VoltPressStyle(tint: VoltPalette.accent.opacity(30.0 / 255), shape: .rounded(18), scales: true)
+
+    /// Ui.nav's item as HubDock tiles it: the line icon on a 39 pt raised square (12 pt corners), the caption 5 under it,
+    /// 4 above and below, at least 64 tall; a name that keeps to no two lines leaves the icon alone.
+    private func item(icon: String, caption: String?, width: CGFloat) -> some View {
+        VStack(spacing: WidgetsDockRule.captionGap) {
+            VoltLineIcon(key: icon, size: 20, fallback: CleanSubjectsList.symbol(icon))
+                .foregroundStyle(VoltPalette.accentText)
+                .frame(width: 39, height: 39)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
+            if let caption {
+                Text(caption)
+                    .font(WidgetsDockRule.caption.font)
+                    .foregroundStyle(VoltPalette.muted)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(WidgetsDockRule.captionLines)
+                    .lineSpacing(WidgetsDockRule.captionLineGap)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, WidgetsDockRule.captionSide)
             }
-            .foregroundStyle(VoltPalette.accentText)
-            .frame(width: 39, height: 39)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
-            Text(name).font(VoltTypeSpec(.regular, 12, .footnote).font).foregroundStyle(VoltPalette.muted).lineLimit(1).fixedSize()
         }
-        .frame(maxWidth: .infinity, minHeight: 60)
+        .padding(.vertical, 4)
+        .frame(width: width)
+        .frame(minHeight: WidgetsDockRule.itemMinPt)
         .contentShape(Rectangle())
+    }
+}
+
+/// The dock's surface (HubDock.sheet): its fill with only the top corners rounded, its 1 pt hairline and its shadow. The
+/// outline's bottom edge, and on a phone its sides, lie just outside the screen (HubPages.dockSheetInsets), so only the
+/// top edge and corners draw it; a wide dock keeps its sides.
+struct WidgetsDockEdge: View {
+    let wide: Bool
+    let scheme: ColorScheme
+
+    var body: some View {
+        let colours = WidgetsDockColours(scheme: scheme)
+        let shadow = WidgetsDockRule.shadow(dark: scheme == .dark)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: WidgetsDockSheet.dockCorner, topTrailingRadius: WidgetsDockSheet.dockCorner,
+                                           style: .continuous)
+        shape
+            .fill(WidgetsDockColours.colour(colours.dock))
+            .overlay(shape.strokeBorder(WidgetsDockColours.colour(colours.hair), lineWidth: 1))
+            .shadow(color: .black.opacity(shadow.ambient), radius: 8, y: 0)
+            .shadow(color: .black.opacity(shadow.spot), radius: 8, y: 4)
+            .padding(.horizontal, wide ? 0 : -1)
+            .padding(.bottom, -1)
+            .ignoresSafeArea(edges: .bottom)
     }
 }
 
@@ -203,22 +348,46 @@ private struct AllPageRow: ViewModifier {
     }
 }
 
-/// The header's Ride button: Android's red pill with the speedometer over RIDE; it opens riding mode's page.
+/// The header's Ride button (RidingScreen.entry): Android's red pill, 40 tall, with the 20 pt speedometer and RIDE (14 bold,
+/// .06 tracking), 14 in at the start and 18 at the end, in a 48 target; it opens riding mode's page. On a tight header
+/// (the labelled pill would take more than a third of the window: RidingFocus.rideLabelFits) it is the same red 40 pt
+/// disc with the speedometer alone; the word never shrinks.
 struct WidgetsRideButton: View {
     let action: () -> Void
+    @Environment(\.widgetsWindowWidth) private var windowWidth
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    static let word = VoltTypeSpec(.bold, 14, .headline)
+    static let tracking: CGFloat = 0.06 * 14
+
+    /// RidingScreen.entry's onMeasure: the labelled pill (20 + 8 + 32 around the word) against the header, the window
+    /// less 36. No window measured yet (a bare test view): labelled.
+    static func labelled(wordWidth: CGFloat, windowWidth: CGFloat) -> Bool {
+        guard windowWidth > 0 else { return true }
+        return RidingFocus.rideLabelFits(labelledWidthPx: Float(20 + 8 + 32 + wordWidth), headerWidthPx: Float(windowWidth - 36))
+    }
+
     var body: some View {
+        let title = TextCatalog.string("riding_ride_button")
+        let font = WidgetsRideButton.word.uiFont(typeSize)
+        let width = (title as NSString).size(withAttributes: [.font: font, .kern: WidgetsRideButton.tracking]).width
+        let fits = WidgetsRideButton.labelled(wordWidth: width, windowWidth: windowWidth)
         Button(action: action) {
             HStack(spacing: 8) {
-                VoltLineIcon(key: "speed", size: 18)
-                Text(TextCatalog.string("riding_ride_button")).font(VoltTypeSpec(.bold, 15, .headline).font).lineLimit(1).fixedSize()
+                VoltLineIcon(key: "speed", size: 20)
+                if fits {
+                    Text(title).font(WidgetsRideButton.word.font).tracking(WidgetsRideButton.tracking).lineLimit(1).fixedSize()
+                }
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .frame(minHeight: 44)
+            .padding(.leading, fits ? 14 : 0).padding(.trailing, fits ? 18 : 0)
+            .frame(width: fits ? nil : 40, height: 40)
             .background(Capsule().fill(VoltPalette.accent))
-            .contentShape(Capsule())
+            .frame(minWidth: 48, minHeight: 48)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.voltPill(onAccent: true))
+        .accessibilityLabel(TextCatalog.string("riding_ride_description"))
         .accessibilityIdentifier("widgets-ride")
     }
 }
