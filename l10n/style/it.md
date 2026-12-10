@@ -86,6 +86,7 @@ Order: full → `_short` → `_compact` → icon. Never break a word mid-way and
 | Numero | **N.** | | |
 | informazioni | **info** | | *Info e autorizzazioni* (118) on full-width rows. *autorizzazioni* (78.7 at 12sp) doesn't fit a 64dp Quick access line, so those two rungs alone say *Info e permessi* (89) |
 | massimo, minimo | **max**, **min** | | |
+| Volume | **Vol.** | 15sp: 52.5 → 25.8 | Only the riding-mode volume slider's short rung (`riding_volume_short`, 2.0.9; budget 40dp at 15sp; approved after #1072's review, Dec 10) |
 
 **Narrow budgets, measured:**
 

@@ -71,6 +71,7 @@ An abbreviation ends in a consonant and a period, keeps its accents, and the per
 | proximidade | **prox.** | 69.5 → 30 | Only in *PIN e prox.* (63.7), the Setting tile's name for PIN & proximity. Everywhere else, the full word |
 | máximo, mínimo | **máx.**, **mín.** | | |
 | informações | **info**, no period | | *Info e permissões* is 102: it wraps at a space on the 64dp shortcut. The one-line 90dp tile says *Permissões* |
+| Volume | **Vol.** | 15sp: 52.5 → 25.8 | Only the riding-mode volume slider's short rung (`riding_volume_short`, 2.0.9; budget 40dp at 15sp; approved after #1072's review, Dec 10) |
 
 **Ladder examples from the catalog:**
 

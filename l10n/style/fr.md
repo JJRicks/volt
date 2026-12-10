@@ -73,6 +73,7 @@ Order: full → `_short` → `_compact` → icon. Never break a word mid-way and
 | trottinettes | **trott.** | Only *Mes trott.* (54.2 at 12sp) | Anywhere else |
 | Installer | **Install.** | Only `owner_shizuku_install` | Anywhere else |
 | Expérimental | **Expérim.** | Only `dashboard_model_qa_experimental` (48.8 at 12sp), where *Expérimental* doesn't fit | Anywhere else; *Exp.*; *Labo* |
+| Volume | **Vol.** | Only the riding-mode volume slider's short rung (`riding_volume_short`, 2.0.9; budget 40dp at 15sp; approved after #1072's review, Dec 10); 25.8 at 15sp | Anywhere else |
 
 An abbreviation ends in a period, which counts toward the width, unless the word stays whole in the cut (*Infos*, *Appli*, *Stats*, *Labo*). A two-word label may wrap at a space where the English also wraps. **"Odo." is not French:** the odometer rungs are real words (table below).
 

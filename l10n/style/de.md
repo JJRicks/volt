@@ -116,6 +116,7 @@ In the labels measured here German is 40-65% wider than English (Odometer 57.7dp
 | Akkuwarnungen | **Akkuwarn.**, on Clean Home's 72dp round button only (owner's ladder exception, 2026-11-18, as fr Récup. and es Exceso vel.) and `home_qa_charge_alerts_short` | 66.8dp at 13.5sp (Warnungen is 73.2) | Warn., Warnung for the plural |
 | Rekuperation (energy recovery) | **Rekup.**, on Clean Home's 72dp round button only (owner's ladder exception, 2026-11-18, as fr Récup. and es Exceso vel.) | 43.4dp at 13.5sp (Rückgewinnung is 100.4) | Rekup. anywhere else |
 | Tempobremse | **Tempobr.**, on Clean Home's 72dp round button only (owner's ladder exception, 2026-11-18, as fr Récup. and es Exceso vel.) | 58.2dp at 13.5sp (Tempobremse is 88.4) | Übertempo |
+| Lautstärke | **Vol.**, the riding-mode volume slider's short rung only (`riding_volume_short`, 2.0.9; budget 40dp at 15sp; approved after #1072's review, Dec 10) | 25.8dp at 15sp (Lautstärke is 74.0) | Vol. anywhere else |
 
 Avoid an abbreviation in a sentence, except the common z. B., ca., d. h., with spaces inside. Never abbreviate
 safety words (section 6), except "Exp. Funkt.". "Funkt." can read as the verb funkt, so the debate should weigh "Exp. Funkt."

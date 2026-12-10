@@ -108,6 +108,7 @@ Never break a word, never hyphenate to fit, never shrink text. An abbreviation t
 | `godz.` | godzina | `nr` | numer |
 | `wg` | według, only for a reported figure (`Kondycja wg hulajnogi`); never the bare participle `Podawana kondycja` | `FW` | firmware, in the narrowest rung (`FW baterii`), always with a genitive noun |
 | `jedn.` | jednostka, only in `na jedn. dystansu` when a tile is narrow | | |
+| `Głoś.` | głośność, only on the riding-mode volume slider's short rung (`riding_volume_short`, 2.0.9; budget 40dp at 15sp; approved after #1072's review, Dec 10); 34.0dp at 15sp | | |
 
 **Refused:** `Św.` for światła (it reads as "święty"; use `Liniowe`, `Gwiezdne`), `Bat.` (it reads as `bat`, a whip; write `baterii` or drop the word), `Hulajn.`, `Ustaw.` (reads as the imperative "Ustaw"), `Min.` for minimum (clashes with `min`), and any shortening of a lock word (`Zablok.`, `Odblok.`, `Blok.`): only the prefix tells locked from unlocked, so both words stay whole. Drop other words first.
 
