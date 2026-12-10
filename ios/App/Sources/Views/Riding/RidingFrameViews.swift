@@ -164,19 +164,23 @@ struct RidingLock: View {
     @ObservedObject var connection: ScooterConnection
     var body: some View {
         // A tap the queue holds for a full stop shows on the bar (its side, waiting), and a second tap takes it back. While
-        // it waits, and until the scooter reads the change back, the bar says Updating…, never Locked or Unlocked.
+        // it waits, and until the scooter reads the change back, the bar says Updating…, never Locked or Unlocked
+        // (LockWaitLook, as every lock bar).
         LockBarView(bar: RidingLock.bar(model, connection), connect: nil,
                     toggle: { model.lockTap($0) }, cancel: nil, compact: true, height: RidingMetrics.touch,
                     refusalWarning: RidingLock.barWarns, noteBelow: false)
-            .environment(\.lockWaitSaysUpdating, true)
             .frame(maxWidth: .infinity)
-            // Android's riding lock is the switch alone: a note the bar gets floats at the foot instead (pumpLockQueue's toast).
+            // Android's riding lock is the switch alone: a note the bar gets floats at the foot instead (pumpLockQueue's toast),
+            // Home's queue's too (a Home tap still held when riding mode opened, put back meanwhile).
             .onChange(of: connection.controls.lock.note) { _, note in model.lockBarNote(note) }
+            .onChange(of: connection.homeLockNote) { _, note in model.lockBarNote(note) }
     }
 
-    /// The bar riding mode draws: the scooter's, with a tap the queue still holds shown as waiting (LockBar.holding).
+    /// The bar riding mode draws: the scooter's, with a tap riding mode's queue still holds shown as waiting
+    /// (LockBar.holding), else one Home's queue still holds (a Home tap from just before riding mode opened, #1063 F1)
+    /// shown as waiting too. That second one is display only (LockBar.showingHeld): a tap here asks what it asks on main.
     static func bar(_ model: RidingModel, _ connection: ScooterConnection) -> ControlPanel.LockBar {
-        connection.controls.lock.holding(model.lockQueue.requestedTarget)
+        connection.controls.lock.holding(model.lockQueue.requestedTarget).showingHeld(connection.homeLockQueue.requestedTarget)
     }
 
     /// The bar's own warning buzz for a note: off here. Every refused riding-mode tap buzzes once, through the model's

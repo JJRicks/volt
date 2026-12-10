@@ -694,6 +694,8 @@ final class AppModel: ObservableObject {
 
     func use(_ c: ScooterConnection) {
         connection = c
+        // When a lock note appears, against the app's messages (riding mode's early note: RidingModel.start).
+        c.messageCount = { [weak rides] in rides?.lastMessageSerial ?? 0 }
         // The charge recording's part in the charger in effect and in a charger choice (AppModel+Charging).
         wireCharging(c)
         // A change's failure said wherever Volt is (Home's charge bar: ScooterConnection.change's announce), held with the
