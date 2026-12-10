@@ -210,8 +210,15 @@ struct SettingsView: View {
 /// Ui.divider between a card's rows: the raised colour, 1 pt, inside the card's side padding.
 struct SettingsDivider: View {
     var body: some View {
-        Rectangle().fill(VoltPalette.raised).frame(height: 1).padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-            .accessibilityHidden(true)
+        VoltDivider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+    }
+}
+
+/// Ui.divider itself (Ui.java:684-687): 1 pt of the raised colour across its parent, for a card whose own padding
+/// already insets its rows (the setup checklists, D9).
+struct VoltDivider: View {
+    var body: some View {
+        Rectangle().fill(VoltPalette.raised).frame(height: 1).accessibilityHidden(true)
     }
 }
 
@@ -254,6 +261,8 @@ struct SettingsActionRow: View {
     var enabled = true
     /// MoreScreen's serviceRows without Bluetooth: drawn as off, but a tap still runs (it asks for Bluetooth).
     var dimmed = false
+    /// MoreScreen.dangerRow: the title and glyph in the danger red and no chevron (it always confirms first).
+    var danger = false
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -262,12 +271,12 @@ struct SettingsActionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: VoltMetrics.rowIconGap) {
-                if let icon { MoreRowIcon(key: icon, enabled: enabled && !dimmed) }
+                if let icon { MoreRowIcon(key: icon, enabled: enabled && !dimmed, danger: danger) }
                 VStack(alignment: .leading, spacing: 2) {
                     // Never a word broken mid-way (About's "Notifications" at the largest sizes).
                     WholeWordText(text: title)
                         .font(VoltType.body.font)
-                        .foregroundStyle(enabled && !dimmed ? VoltPalette.text : VoltPalette.muted)
+                        .foregroundStyle(!(enabled && !dimmed) ? VoltPalette.muted : danger ? VoltPalette.danger : VoltPalette.text)
                     if let subtitle {
                         WholeWordText(text: subtitle)
                             .font(VoltType.caption.font)
@@ -287,11 +296,13 @@ struct SettingsActionRow: View {
                         .foregroundStyle(valueColor)
                         .multilineTextAlignment(.trailing)
                 }
-                Image(systemName: "chevron.right")
-                    .voltSymbol(13, weight: .semibold)
-                    .foregroundStyle(VoltPalette.muted)
-                    .opacity(enabled && !dimmed ? 1 : 0.4)
-                    .accessibilityHidden(true)
+                if !danger {
+                    Image(systemName: "chevron.right")
+                        .voltSymbol(13, weight: .semibold)
+                        .foregroundStyle(VoltPalette.muted)
+                        .opacity(enabled && !dimmed ? 1 : 0.4)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
             .padding(.vertical, style.paddingVertical)

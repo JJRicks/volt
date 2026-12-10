@@ -17,7 +17,7 @@ struct VoltLineIcon: View {
     static let drawn: Set<String> = ["speed", "speed_max", "speed_average", "clock", "history", "bulb", "stats", "chart", "analytics",
                                      "battery", "rides", "route", "lock", "unlock", "bolt", "energy", "record", "chevron", "back",
                                      "shield", "bars", "wrench", "gear", "search", "walk", "scooter", "check", "close", "plus", "home",
-                                     "dashboard", "power", "bluetooth", "scan", "sound", "map", "copy", "hill"]
+                                     "dashboard", "power", "bluetooth", "scan", "sound", "map", "copy", "hill", "trash"]
 
     /// Riding mode's reading icons (RidingLayout.icon's keys that the shared set above doesn't draw): the chips, the
     /// labels' icon rung and Trace's key.
@@ -26,9 +26,15 @@ struct VoltLineIcon: View {
 
     var body: some View {
         if VoltLineIcon.drawn.contains(key) || VoltLineIcon.drawnForSetup.contains(key) || VoltLineIcon.drawnForRiding.contains(key) {
+            // The canvas has `bleed` grid units of room on every side beyond the icon's square, which it keeps for
+            // layout: a stroke that reaches past the 24-unit grid (the speaker's outer wave ends at 25.9) is drawn
+            // whole instead of cut at the square's edge (owner, Dec 9: About's Notifications speaker).
+            let room = size * VoltLineIcon.bleed / 24
             Canvas { context, canvas in
-                VoltLineIcon.draw(key, in: &context, side: min(canvas.width, canvas.height))
+                context.translateBy(x: room, y: room)
+                VoltLineIcon.draw(key, in: &context, side: min(canvas.width, canvas.height) - 2 * room)
             }
+            .frame(width: size + 2 * room, height: size + 2 * room)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
         } else {
@@ -38,6 +44,9 @@ struct VoltLineIcon: View {
                 .accessibilityHidden(true)
         }
     }
+
+    /// The room, in grid units, a drawn icon may reach past its 24-unit square on each side without being cut.
+    static let bleed: CGFloat = 3
 
     /// One icon into a square of `side` points, in the context's foreground style or the shading given.
     static func draw(_ key: String, in context: inout GraphicsContext, side: CGFloat, shading: GraphicsContext.Shading = .foreground) {
@@ -263,6 +272,14 @@ struct VoltLineIcon: View {
             arc(&bulb, CGRect(x: 7, y: 12, width: 10, height: 10), -45, 270)
             strokes.addPath(bulb)
             line(&strokes, 12, 8, 12, 18)
+        case "trash":
+            // Ui.drawSymbol's bin: the lid line and its handle, the tapering can and two strokes inside (Lab's Clear try
+            // results, MoreScreen.dangerRow).
+            line(&strokes, 4, 6, 20, 6)
+            strokes.addLines([CGPoint(x: 9, y: 6), CGPoint(x: 9, y: 3), CGPoint(x: 15, y: 3), CGPoint(x: 15, y: 6)])
+            strokes.addLines([CGPoint(x: 6, y: 6), CGPoint(x: 7, y: 21), CGPoint(x: 17, y: 21), CGPoint(x: 18, y: 6)])
+            line(&strokes, 10, 10, 10.5, 17)
+            line(&strokes, 14, 10, 13.5, 17)
         case "copy":
             // Two sheets: the front one whole, the back one's corner behind it (About's Licenses & attribution).
             strokes.addRoundedRect(in: CGRect(x: 8, y: 8, width: 13, height: 13), cornerSize: CGSize(width: 2, height: 2))

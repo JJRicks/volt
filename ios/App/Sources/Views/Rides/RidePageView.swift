@@ -231,8 +231,11 @@ struct RecordTile: View {
     }
 }
 
-/// Android's secondary button (Ui.secondaryButton): raised fill, text colour.
+/// Android's secondary button (Ui.secondaryButton, Ui.java:272-277): raised fill with the 1 dp outline
+/// (`shape(raised, 14, outline)`, D7), the text colour, dim while disabled.
 struct VoltSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(VoltType.button.font)
@@ -240,9 +243,18 @@ struct VoltSecondaryButtonStyle: ButtonStyle {
             .padding(.horizontal, VoltMetrics.buttonPaddingHorizontal)
             .padding(.vertical, VoltMetrics.buttonPaddingVertical)
             .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
-            .foregroundStyle(VoltPalette.text)
-            .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
+            .foregroundStyle(enabled ? VoltPalette.text : VoltPalette.muted)
+            .voltSecondaryButtonFrame()
             .voltPress(configuration.isPressed, tint: VoltPress.secondaryTint)
+    }
+}
+
+extension View {
+    /// Ui.secondaryButton's frame: the raised fill and the 1 dp outline, in the button's 14 pt corners.
+    func voltSecondaryButtonFrame() -> some View {
+        background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
+            .overlay(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
+                .strokeBorder(VoltPalette.outline, lineWidth: 1))
     }
 }
 

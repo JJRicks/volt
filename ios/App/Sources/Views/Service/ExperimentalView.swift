@@ -156,16 +156,10 @@ private struct ExperimentalContent: View {
                 SettingsActionRow(title: TextCatalog.string("more_lab_evidence"), style: .more, icon: "stats", identifier: "lab-evidence") {
                     evidence = true
                 }
-                Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.leading, VoltMetrics.groupCardPaddingHorizontal)
-                Button { clearing = true } label: {
-                    Text(TextCatalog.string("more_lab_clear_tries"))
-                        .font(VoltType.body.font).foregroundStyle(ControlColors.danger)
-                        .frame(maxWidth: .infinity, minHeight: VoltMetrics.moreRowMinHeight, alignment: .leading)
-                        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.voltRow)
-                .accessibilityIdentifier("lab-clear")
+                SettingsDivider()
+                // MoreScreen.dangerRow (:739-744, :2294, D19): the red trash tile, the red words, no chevron.
+                SettingsActionRow(title: TextCatalog.string("more_lab_clear_tries"), style: .more, icon: "trash", identifier: "lab-clear",
+                                  danger: true) { clearing = true }
             }
         }
         // MoreScreen.refreshLab (:2330-2338): Connect, Faster live readings and the notice fade while the page glides (D5).

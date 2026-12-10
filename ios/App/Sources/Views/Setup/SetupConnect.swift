@@ -655,7 +655,7 @@ struct SetupConnectProgress: View {
         VStack(alignment: .leading, spacing: 0) {
             let states = SetupFlow.rows(stage)
             ForEach(SetupFlow.Row.allCases, id: \.self) { row in
-                if row != .found { Divider().overlay(VoltPalette.outline) }
+                if row != .found { VoltDivider() }
                 SetupChecklistRow(title: Self.title(row), state: Self.shownRow(busy: busy, states[row.rawValue]))
             }
         }
@@ -689,14 +689,8 @@ struct SetupChecklistRow: View {
         // connectScooter's row: the 22 dp dot, 14 dp to the 15 sp label, 10 dp above and below, 56 dp at least (the
         // card's 16 dp sides are its own).
         HStack(spacing: CGFloat(SetupLayout.checklistLabelLead)) {
-            ZStack {
-                switch state {
-                case .done: Image(systemName: "checkmark.circle.fill").resizable().foregroundStyle(VoltPalette.ok)
-                case .inProgress: ProgressView().tint(VoltPalette.accent)
-                case .notYet: Circle().strokeBorder(VoltPalette.outline, lineWidth: 2)
-                }
-            }
-            .frame(width: side, height: side)
+            SetupStateDot(state: state)
+                .frame(width: side, height: side)
             Text(title)
                 .font(VoltTypeSpec(state == .inProgress ? .semibold : .regular, CGFloat(SetupLayout.checklistLabel), .body).font)
                 .foregroundStyle(state == .notYet ? VoltPalette.muted : VoltPalette.text)
@@ -714,6 +708,63 @@ struct SetupChecklistRow: View {
         case .inProgress: return SetupText.rowInProgress(title)
         case .notYet: return SetupText.rowNotYet(title)
         }
+    }
+}
+
+/// OnboardingScreen.StateDot (:3325-3351, D17): waiting, a 2.2 pt ring in the outline colour; trying, the ring in the
+/// raised colour with a 100° red arc going round once a second (still, from the top, with Reduce Motion, as
+/// EndlessMotion.allowed); done, a 2.8 pt green check with round ends and no ring.
+struct SetupStateDot: View {
+    let state: SetupFlow.RowState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// StateDot's strokes, its ring's inset from the edge, and the arc's sweep and turn time.
+    static let ringStroke: CGFloat = 2.2, checkStroke: CGFloat = 2.8, ringInset: CGFloat = 1
+    static let arcSweep: Double = 100, turnMs: Double = 1000
+
+    /// The arc's start in degrees from the top, at `ms` since some start (StateDot: (uptime % 1000) × 0.36 − 90, from 3
+    /// o'clock); 0 when still.
+    static func arcStart(ms: Double, moving: Bool) -> Double {
+        moving ? ms.truncatingRemainder(dividingBy: turnMs) * 360 / turnMs : 0
+    }
+
+    /// The check's three points as fractions of the side (StateDot's 0.16/0.52, 0.4/0.75, 0.86/0.27).
+    static let check: [CGPoint] = [CGPoint(x: 0.16, y: 0.52), CGPoint(x: 0.4, y: 0.75), CGPoint(x: 0.86, y: 0.27)]
+
+    var body: some View {
+        if state == .inProgress, !reduceMotion {
+            TimelineView(.animation) { context in
+                dot(start: Self.arcStart(ms: context.date.timeIntervalSinceReferenceDate * 1000, moving: true))
+            }
+        } else {
+            dot(start: 0)
+        }
+    }
+
+    private func dot(start: Double) -> some View {
+        Canvas { context, size in
+            let s = min(size.width, size.height)
+            switch state {
+            case .done:
+                var path = Path()
+                path.addLines(Self.check.map { CGPoint(x: $0.x * s, y: $0.y * s) })
+                context.stroke(path, with: .color(VoltPalette.ok),
+                               style: StrokeStyle(lineWidth: Self.checkStroke, lineCap: .round, lineJoin: .round))
+            case .notYet, .inProgress:
+                let inset = Self.ringStroke + Self.ringInset
+                let ring = CGRect(x: inset, y: inset, width: s - 2 * inset, height: s - 2 * inset)
+                let style = StrokeStyle(lineWidth: Self.ringStroke, lineCap: .round, lineJoin: .round)
+                context.stroke(Path(ellipseIn: ring), with: .color(state == .inProgress ? VoltPalette.raised : VoltPalette.outline),
+                               style: style)
+                if state == .inProgress {
+                    var arc = Path()
+                    arc.addArc(center: CGPoint(x: ring.midX, y: ring.midY), radius: ring.width / 2,
+                               startAngle: .degrees(start - 90), endAngle: .degrees(start - 90 + Self.arcSweep), clockwise: false)
+                    context.stroke(arc, with: .color(VoltPalette.accent), style: style)
+                }
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

@@ -111,7 +111,7 @@ struct MaintenancePage: View {
                     caption(L.maintenanceNone).padding(.vertical, 16).padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
                 }
                 ForEach(Array(coming.enumerated()), id: \.element.id) { index, r in
-                    if index > 0 { Divider().padding(.leading, VoltMetrics.groupCardPaddingHorizontal) }
+                    if index > 0 { SettingsDivider() }
                     ReminderRow(reminder: r, status: MaintenanceView.status(s, r, now, zone), units: units, now: now)
                 }
             }
@@ -171,7 +171,7 @@ struct MaintenancePage: View {
             caption(L.maintenanceManualListed)
             SettingsGroup {
                 ForEach(Array(result.intervals.enumerated()), id: \.offset) { index, interval in
-                    if index > 0 { Divider().padding(.leading, VoltMetrics.groupCardPaddingHorizontal) }
+                    if index > 0 { SettingsDivider() }
                     ManualRow(interval: interval, added: MaintenanceView.hasTask(s, interval.task), units: units, add: openAdd)
                 }
             }
