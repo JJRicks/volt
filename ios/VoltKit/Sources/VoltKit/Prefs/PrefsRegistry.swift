@@ -203,6 +203,7 @@ public enum PrefsRegistry {
             about: "Hide the status bar in riding mode.")
         public static let ridingClockSeconds = Pref<Bool>("app_settings", "riding_clock_seconds", .preferences, fallback: .boolean(false), reads: [],
             about: "Show seconds on riding mode's clock.")
+        public static let ridingVolumeKeys = Pref<String>("app_settings", "riding_volume_keys", .preferences, fallback: .string("normal"), allowed: .oneOf(["normal", "ignored"]), reads: ["\"normal\""])
         public static let ridingBrightnessBand0 = Pref<Float>("app_settings", "riding_brightness_band0", nil, reason: "Device, window or boot-session state", reads: [])
         public static let ridingBrightnessBand1 = Pref<Float>("app_settings", "riding_brightness_band1", nil, reason: "Device, window or boot-session state", reads: [])
         public static let ridingBrightnessBand2 = Pref<Float>("app_settings", "riding_brightness_band2", nil, reason: "Device, window or boot-session state", reads: [])
@@ -489,6 +490,7 @@ public enum PrefsRegistry {
         App.ridingRotation.rule,
         App.ridingHideStatusBar.rule,
         App.ridingClockSeconds.rule,
+        App.ridingVolumeKeys.rule,
         App.ridingBrightnessBand0.rule,
         App.ridingBrightnessBand1.rule,
         App.ridingBrightnessBand2.rule,

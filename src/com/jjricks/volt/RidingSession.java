@@ -59,6 +59,8 @@ final class RidingSession {
     private RidingLink.Leave leave;
     /** The stopped controls' gate (tune, Lock and Record), kept across rebuilds so a rotation doesn't restart its 2 s hide. */
     final RidingFrames.StoppedGate stoppedGate = new RidingFrames.StoppedGate();
+    /** The volume buttons' hold watch and one-time offer (RidingVolumeKeys), kept across rebuilds: asked once a session. */
+    final RidingVolumeKeys.Offer volumeOffer = new RidingVolumeKeys.Offer();
 
     /**
      * The distance spot: how far since riding mode opened. km is null before the first usable reading.

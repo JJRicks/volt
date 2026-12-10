@@ -552,6 +552,14 @@ public final class MainActivity extends Activity implements ScreenHost {
         saved.putInt("settings_nearby_height",settingsNearbyHeight);
         super.onSaveInstanceState(saved);
     }
+    /**
+     * Riding mode in front: it may keep the volume buttons from Android (RidingVolumeKeys), before any view or the
+     * window's own volume handling sees them, so the volume doesn't change and no volume panel shows.
+     */
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (riding != null && screen instanceof RidingScreen && ((RidingScreen) screen).volumeKey(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN && screen instanceof DashboardScreen)
             ((DashboardScreen) screen).onUserTouch();
