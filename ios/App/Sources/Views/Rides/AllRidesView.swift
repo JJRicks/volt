@@ -114,7 +114,8 @@ private struct AllRidesContent: View {
                 comparing = picked
             }
         }
-        .sheet(item: Binding(get: { ComparisonPair(comparing, in: stopped) }, set: { if $0 == nil { comparing = nil } })) { pair in
+        // A full page over Rides, as Android's show(comparison, PAGE) (RidesScreen.java:2451-2453).
+        .fullScreenCover(item: Binding(get: { ComparisonPair(comparing, in: stopped) }, set: { if $0 == nil { comparing = nil } })) { pair in
             ComparisonSheet(a: pair.a, b: pair.b, units: units)
         }
         .onChange(of: stopped.map(\.id)) { _, ids in
@@ -301,7 +302,9 @@ enum CompareChoice {
     static func ready(_ picked: [String]) -> Bool { picked.count == 2 }
 }
 
-/// showComparison: the two rides' names and dates, then Android's lines, the second ride's values muted; a line with a
+/// showComparison: a full page (Android's PAGE dialog, RidesScreen.java:2451-2453) whose title ("2 rides" over "Compare":
+/// titleView) stays put above the scrolling rows and whose Done sits at its foot. The rows: the two rides' names and
+/// dates, then Android's lines (label : first : second at 1.2 : 1 : 1), the second ride's values muted; a line with a
 /// reason says it on tap. Once both rides' phone recordings are read, GPS distance and the estimated ascent and descent
 /// follow (left out if a recording can't be read). Under them View first and View second open each ride's details (its
 /// route map) over the comparison, as Android's showDetails does over its window; Back returns to the comparison.
@@ -322,39 +325,18 @@ struct ComparisonSheet: View {
         let stacked = Self.stacks(lines, names: [RideHistoryText.name(a), RideHistoryText.name(b)],
                                   width: width > 0 ? width - 2 * VoltMetrics.pageSide : 0, typeSize)
         return NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L.compareSheetRides).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.muted)
-                        Text(L.compareSheetTitle).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    // The rides' names over their columns; when the rows stack, the names do too.
-                    if stacked {
-                        VStack(alignment: .leading, spacing: 8) { name(a, leading: true); name(b, leading: true) }
-                            .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                    } else {
-                        HStack(alignment: .top, spacing: 6) {
-                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
-                            name(a)
-                            name(b)
-                        }
-                        .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
-                    }
-                    SettingsGroup {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                            if i > 0 { Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
-                            CompareLineRow(line: line, stacked: stacked) { reason in model.rides.notify(reason) }
-                        }
-                    }
-                    viewButtons(stacked: typeSize.isAccessibilitySize)
+            VStack(spacing: 0) {
+                heading
+                ScrollView {
+                    rows(lines, stacked: stacked)
                 }
-                .padding(.horizontal, VoltMetrics.pageSide)
-                .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w } })
-                .padding(.bottom, 20)
+                VoltDialogButtons(positive: (title: L.commonDone, id: "ride-compare-done", action: { dismiss() }))
+                    .padding(.horizontal, VoltMetrics.pageSide - 8).padding(.bottom, 4)
             }
             .background(VoltPalette.background.ignoresSafeArea())
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+            // The comparison's own page has no bar (its title and Done are Android's); a ride's details pushed from View
+            // first or View second bring their own, with Back.
+            .toolbar(.hidden, for: .navigationBar)
         }
         // On the stack, not its root page, so a ride's details pushed from View first or View second show the messages
         // and the Undo bar too (#889 r1 F03).
@@ -363,6 +345,51 @@ struct ComparisonSheet: View {
         .onAppear { RideChartCover.shared.opened(); loadPhoneLines() }
         .onDisappear { RideChartCover.shared.closed() }
         .accessibilityIdentifier("ride-compare")
+    }
+
+    /// titleView(rides_compare_sheet_rides, rides_compare_sheet_title): its box 20 / 18 / 20 / 8; the overline 13 pt muted
+    /// on one line, 4 above the heading; the heading 24 pt bold on at most two. It doesn't scroll.
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L.compareSheetRides).font(Self.overline.font).foregroundStyle(VoltPalette.muted)
+                .lineLimit(1).truncationMode(.tail)
+            Text(L.compareSheetTitle).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text)
+                .lineLimit(2).truncationMode(.tail)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 8)
+    }
+    /// titleView's overline (RidesScreen.java:2550: 13 sp, regular).
+    static let overline = VoltTypeSpec(.regular, 13, .footnote)
+
+    private func rows(_ lines: [RideHistoryText.CompareLine], stacked: Bool) -> some View {
+        VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
+            // The rides' names over their columns; when the rows stack, the names do too.
+            if stacked {
+                VStack(alignment: .leading, spacing: 8) { name(a, leading: true); name(b, leading: true) }
+                    .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+            } else {
+                // Android's names row: a 1.2 spacer, then each name at 1 with 6 at its start.
+                CompareColumns(alignment: .top) {
+                    Color.clear.frame(height: 0)
+                    name(a).padding(.leading, CompareColumns.valueLead)
+                    name(b).padding(.leading, CompareColumns.valueLead)
+                }
+                .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
+            }
+            SettingsGroup {
+                ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
+                    if i > 0 { Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
+                    CompareLineRow(line: line, stacked: stacked) { reason in model.rides.notify(reason) }
+                }
+            }
+            viewButtons(stacked: typeSize.isAccessibilitySize)
+        }
+        .padding(.horizontal, VoltMetrics.pageSide)
+        .padding(.top, 4)
+        .background(GeometryReader { g in Color.clear.onAppear { width = g.size.width }.onChange(of: g.size.width) { _, w in width = w } })
+        .padding(.bottom, 20)
     }
 
     /// RidesScreen.showComparison's phoneLoader: both recordings once, then the three GPS lines after the others.
@@ -381,14 +408,17 @@ struct ComparisonSheet: View {
     static func stacks(_ lines: [RideHistoryText.CompareLine], names: [String], width: CGFloat, _ size: DynamicTypeSize) -> Bool {
         if size.isAccessibilitySize { return true }
         guard width > 0 else { return false }
-        // The stack shares its width unevenly (a wrapped title takes a little more), so a word needs some room to spare.
-        let column = (width - 2 * VoltMetrics.groupCardPaddingHorizontal - 12) / 3
+        // The columns at 1.2 : 1 : 1 (CompareColumns), each value's after its 6 pt lead; a word needs some room to spare.
+        let columns = CompareColumns.widths(width - 2 * VoltMetrics.groupCardPaddingHorizontal)
+        let label = columns[0], value = columns[1] - CompareColumns.valueLead
         let plain = VoltType.rowValue.uiFont(size), bold = VoltType.rowValue.weight(.bold).uiFont(size)
-        func fits(_ text: String, _ font: UIFont) -> Bool {
+        func fits(_ text: String, _ font: UIFont, _ column: CGFloat) -> Bool {
             text.split(separator: " ").allSatisfy { (String($0) as NSString).size(withAttributes: [.font: font]).width <= column * 0.88 }
         }
-        for line in lines where !fits(line.title, plain) || !fits(line.first, bold) || !fits(line.second, bold) { return true }
-        return !names.allSatisfy { fits($0, bold) }
+        for line in lines where !fits(line.title, plain, label) || !fits(line.first, bold, value) || !fits(line.second, bold, value) {
+            return true
+        }
+        return !names.allSatisfy { fits($0, bold, value) }
     }
 
     /// RidesScreen.showComparison's pair: View first and View second (their spoken words name the ride: "View route of
@@ -440,14 +470,17 @@ private struct CompareLineRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                HStack(alignment: .center, spacing: 6) {
+                // compareLine's row: the label at 1.2, each value at 1 after a 6 pt lead (RidesScreen.java:2477).
+                CompareColumns(alignment: .center) {
                     Text(line.title).font(VoltType.rowValue.font).foregroundStyle(VoltPalette.text)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(line.first).font(VoltType.rowValue.weight(.bold).font)
                         .foregroundStyle(line.first == "—" ? VoltPalette.muted : VoltPalette.text)
                         .multilineTextAlignment(.trailing).frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.leading, CompareColumns.valueLead)
                     Text(line.second).font(VoltType.rowValue.weight(.bold).font).foregroundStyle(VoltPalette.muted)
                         .multilineTextAlignment(.trailing).frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.leading, CompareColumns.valueLead)
                 }
             }
         }
@@ -461,6 +494,49 @@ private struct CompareLineRow: View {
             Button { tap(reason) } label: { content }.buttonStyle(.voltRow)
         } else {
             content
+        }
+    }
+}
+
+/// RidesScreen.showComparison's LinearLayouts by weight: the names row (a 1.2 spacer, then the two names) and each
+/// compareLine (the label at 1.2, the values at 1 and 1, RidesScreen.java:2420, :2477). The whole width is shared by
+/// weight; each column takes its own height there, and the row is as tall as the tallest.
+struct CompareColumns: Layout {
+    static let weights: [CGFloat] = [1.2, 1, 1]
+    /// A value's or a name's lead inside its column (setPadding(dp(6), 0, 0, 0)).
+    static let valueLead: CGFloat = 6
+    var alignment: VerticalAlignment = .center
+
+    /// The three columns' widths in `total`, by weight.
+    static func widths(_ total: CGFloat) -> [CGFloat] {
+        let sum = weights.reduce(0, +)
+        return weights.map { max(0, total) * $0 / sum }
+    }
+
+    private func widths(_ proposal: ProposedViewSize, _ subviews: Subviews) -> [CGFloat] {
+        if let width = proposal.width, width.isFinite { return Self.widths(width) }
+        // No width offered (an ideal size): the widest column's own width at its weight.
+        let sum = Self.weights.reduce(0, +)
+        var total: CGFloat = 0
+        for (v, weight) in zip(subviews, Self.weights) { total = max(total, v.sizeThatFits(.unspecified).width * sum / weight) }
+        return Self.widths(total)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let columns = widths(proposal, subviews)
+        var height: CGFloat = 0
+        for (v, width) in zip(subviews, columns) { height = max(height, v.sizeThatFits(ProposedViewSize(width: width, height: nil)).height) }
+        return CGSize(width: columns.reduce(0, +), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let columns = Self.widths(bounds.width)
+        var x = bounds.minX
+        for (v, width) in zip(subviews, columns) {
+            let height = v.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+            let y = alignment == .top ? bounds.minY : bounds.midY - height / 2
+            v.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
+            x += width
         }
     }
 }

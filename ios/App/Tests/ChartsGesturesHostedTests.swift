@@ -162,6 +162,37 @@ final class ChartsGesturesHostedTests: XCTestCase {
         XCTAssertEqual(surfaces().count, 1, "one touch surface")
         XCTAssertTrue(surfaces().first === surface, "the same touch surface: a pinch in progress goes on")
     }
+
+    /// p54 C1a (C.md N4): the full chart's status is plain text that's always there. A phone journal that's there but
+    /// can't be read fails the load as Android's does (loadSnapshot's IOException): Preview · Retry, tappable, never
+    /// "All samples" and never hidden; once the journal reads, Retry draws every sample.
+    @MainActor
+    func testAnUnreadablePhoneJournalOffersPreviewRetry() throws {
+        let (library, id) = try seedRide()
+        let points = try library.trend(id)
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+        model.rides.open()
+        spin(until: { model.rides.storageReady && model.rides.history == .loaded })
+        let ride = try XCTUnwrap(model.rides.rides.first { $0.id == id })
+        let phone = model.rides.phoneDirectory.appendingPathComponent(id + "-phone.csv")
+        try FileManager.default.createDirectory(at: phone, withIntermediateDirectories: true)
+        let was = TestAccessibility.turnOn()
+        defer { TestAccessibility.restore(was) }
+        let page = try show(RideChartFullView(id: id, ride: ride, preview: points, units: "km", settings: settings, rides: model.rides),
+                            width: 393, height: 852)
+        func status() -> NSObject? {
+            TestAccessibility.elements(in: page).first { TestAccessibility.identifier($0) == "ride-chart-full-status" }
+        }
+        spin(until: { status()?.accessibilityLabel == L.ridesPreviewRetryDescription }, timeout: 10)
+        XCTAssertEqual(status()?.accessibilityLabel, L.ridesPreviewRetryDescription, "the load failed: Preview · Retry")
+        XCTAssertFalse(status()?.accessibilityTraits.contains(.notEnabled) ?? true, "Retry can be tapped")
+        // The journal reads again; Retry loads every sample.
+        try FileManager.default.removeItem(at: phone)
+        XCTAssertTrue(status()?.accessibilityActivate() ?? false, "Retry")
+        spin(until: { status()?.accessibilityLabel == L.ridesAllSamplesDescription }, timeout: 10)
+        XCTAssertEqual(status()?.accessibilityLabel, L.ridesAllSamplesDescription, "all samples drawn")
+        XCTAssertTrue(status()?.accessibilityTraits.contains(.notEnabled) ?? false, "nothing to retry")
+    }
 }
 
 /// SwiftUI builds its VoiceOver elements only for an assistive client. In a test the app's accessibility automation is

@@ -5,8 +5,10 @@
 // distance line. The journal's
 // place is taken on the rides queue (quick); the replay runs on the chart queue (Android's chartLoader), so a stop's
 // queue.sync never waits behind it. Leaving the chart cancels it without a late answer. The ride's phone journal, when it
-// has one, is read whole there too (after any phone recorder still finishing it has drained) and drawn with every fix;
-// `phoneLeftOut` says it is there but couldn't be read, so "All samples" isn't claimed.
+// has one, is read whole there too (after any phone recorder still finishing it has drained) and drawn with every fix.
+// As Android's loadFull reads the ride and its phone journal in one try (RidesScreen.java:1576-1606), a phone journal that
+// is there but can't be read fails the whole load (nil: the chart keeps its preview and offers Preview · Retry); a ride
+// with no phone journal loads without one.
 
 import Foundation
 import VoltKit
@@ -15,7 +17,7 @@ extension RideController {
     static let chartQueue = DispatchQueue(label: "volt.ride-chart", qos: .userInitiated)
 
     func loadFullChart(_ id: String, miles: Bool, inferRegen: Bool, ride: RideStore.Summary? = nil, temperatureUnit: String? = nil,
-                       done: @escaping (_ series: [RideChartData.Series]?, _ phoneLeftOut: Bool) -> Void) -> TrendLoad {
+                       done: @escaping (_ series: [RideChartData.Series]?) -> Void) -> TrendLoad {
         let load = TrendLoad()
         let phone = phoneDirectory.appendingPathComponent(id + "-phone.csv")
         let recorder = self.phone
@@ -29,12 +31,13 @@ extension RideController {
                 let hasPhone = FileManager.default.fileExists(atPath: phone.path)
                 let track: PhoneTrack? = hasPhone ? try? PhoneTrack.load(id: id, raw: phone, cancelled: { load.cancelled }) : nil
                 // With the ride's FAST samples (2.0.9): Power, Wheel speed and Voltage draw them; other lines as before.
-                if let source, let detail = try? RideLibrary.fullDetail(source, id: id) {
+                // An unreadable phone journal fails the load as Android's IOException from loadSnapshot does.
+                let phoneRead = !hasPhone || track != nil
+                if phoneRead, let source, let detail = try? RideLibrary.fullDetail(source, id: id) {
                     series = RideChartData.forRide(detail: detail, phone: track, miles: miles, inferRegen: inferRegen, ride: ride,
                                                    temperatureUnit: temperatureUnit)
                 }
-                let leftOut = hasPhone && track == nil
-                DispatchQueue.main.async { if !load.cancelled { done(series, leftOut) } }
+                DispatchQueue.main.async { if !load.cancelled { done(series) } }
             }
         }
         return load

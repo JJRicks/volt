@@ -123,6 +123,81 @@ final class RidesParityRenderTests: XCTestCase {
         }
     }
 
+    /// p54 C1a: Compare two rides as Android's full page (fixed title, Done at its foot, columns 1.2 : 1 : 1) and the full
+    /// ride chart's plain load status (All samples; Preview · Retry when the phone journal can't be read), each as the
+    /// phone's whole screen at 375 x 667 and 393 x 852, default, xxxLarge and AX5 text, dark; light at 393 default; one
+    /// wide (700 pt) compare. Written only when RENDER_DIR is set.
+    @MainActor
+    func testP54Renders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let out = URL(fileURLWithPath: dir)
+        let ids = try seed()
+        let model = AppModel(storage: InMemoryScooterListStorage(), secrets: InMemorySecretBackend(), settings: settings, ridesRoot: root)
+        model.rides.open()
+        spin { model.rides.storageReady && model.rides.history == .loaded }
+        let summaries = model.rides.rides
+        let a = try XCTUnwrap(summaries.first { $0.id == ids.phone }), b = try XCTUnwrap(summaries.first { $0.id == ids.plain })
+        let points = try XCTUnwrap(try RideLibrary(directory: root.appendingPathComponent("rides")).trend(ids.phone))
+        let phone = try PhoneTrack.load(id: ids.phone, raw: model.rides.phoneDirectory.appendingPathComponent(ids.phone + "-phone.csv"))
+        settings.set(["power_w", "speed_kmh", "gps_speed"], forKey: RideChartPanel.choiceKey)
+        let screens: [(CGFloat, CGFloat)] = [(375, 667), (393, 852)]
+        let sizes: [(String, DynamicTypeSize)] = [("default", .large), ("xxxl", .xxxLarge), ("ax5", .accessibility5)]
+        var shots: [(String, AnyView, CGFloat, CGFloat, DynamicTypeSize, UIUserInterfaceStyle)] = []
+        func compare() -> AnyView { AnyView(ComparisonSheet(a: a, b: b, units: UnitPreferences.unitsDefault)) }
+        func chart() -> AnyView {
+            AnyView(RideChartFullView(id: ids.phone, ride: a, preview: points, phone: phone, units: "km", settings: settings, rides: model.rides))
+        }
+        for (w, h) in screens {
+            for (label, size) in sizes {
+                shots.append(("p54-compare-\(Int(w))-\(label)-dark", compare(), w, h, size, .dark))
+                shots.append(("p54-chart-full-\(Int(w))-\(label)-dark", chart(), w, h, size, .dark))
+            }
+        }
+        shots.append(("p54-compare-393-default-light", compare(), 393, 852, .large, .light))
+        shots.append(("p54-chart-full-393-default-light", chart(), 393, 852, .large, .light))
+        shots.append(("p54-compare-700-default-dark", compare(), 700, 840, .large, .dark))
+        for shot in shots {
+            let image = snapshot(shot.1, model, shot.2, shot.3, shot.4, shot.5)
+            try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent(shot.0 + ".png"))
+        }
+        // The phone journal can't be read (a folder where the file should be): the load fails, Preview · Retry.
+        let journal = model.rides.phoneDirectory.appendingPathComponent(ids.phone + "-phone.csv")
+        try FileManager.default.removeItem(at: journal)
+        try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
+        for (label, size) in [("default", DynamicTypeSize.large), ("ax5", .accessibility5)] {
+            let image = snapshot(chart(), model, 393, 852, size, .dark)
+            try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent("p54-chart-full-retry-393-\(label)-dark.png"))
+        }
+    }
+
+    /// One whole screen as the phone shows it (no stitching): the view in a window of that size.
+    @MainActor
+    private func snapshot(_ view: AnyView, _ model: AppModel, _ width: CGFloat, _ height: CGFloat, _ type: DynamicTypeSize,
+                          _ style: UIUserInterfaceStyle) -> UIImage {
+        let host = UIHostingController(rootView: view
+            .environment(\.dynamicTypeSize, type)
+            .environmentObject(model)
+            .environmentObject(Router()))
+        host.overrideUserInterfaceStyle = style
+        host.traitOverrides.preferredContentSizeCategory = UIContentSizeCategory(type)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: height))
+        window.overrideUserInterfaceStyle = style
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        let end = Date().addingTimeInterval(2.5)
+        while Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        window.isHidden = true
+        window.rootViewController = nil
+        return image
+    }
+
     /// The whole scrolling page: a window 1,200 pt tall (a taller one exceeds the simulator's snapshot size and draws
     /// nothing), scrolled a visible height at a time from the top, the strips stacked into one picture.
     @MainActor
