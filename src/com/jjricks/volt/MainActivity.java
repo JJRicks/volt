@@ -2190,7 +2190,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             boolean showBar=ready;
             if(lockReady!=null)Motion.reveal(lockRoot,lockReady,showBar);
             if(lockOffline!=null&&Motion.reveal(lockRoot,lockOffline,!showBar)&&lockOffline.getParent() instanceof CompactLockRow)((CompactLockRow)lockOffline.getParent()).surface(lockRoot!=null);
-            lockTitle.setText("lock".equals(pending)||lockQueue.waiting()?T.mainLockUpdating():shownLock==null?T.mainLockTitle():shownLock?T.mainLockLocked():T.mainLockUnlocked());
+            lockTitle.setText("lock".equals(pending)||lockQueue.waiting()?lockUpdatingWord():shownLock==null?T.mainLockTitle():shownLock?T.mainLockLocked():T.mainLockUnlocked());
             lockTitle.setTextColor(Boolean.FALSE.equals(shownLock)&&ready?design.danger:design.text);
             design.decorate(lockTitle,Boolean.FALSE.equals(shownLock)?"unlock":"lock");
             android.graphics.drawable.Drawable lockGlyph=lockTitle.getCompoundDrawablesRelative()[0];
@@ -2200,10 +2200,13 @@ public final class MainActivity extends Activity implements ScreenHost {
             String description=known==null?unknown:"Locked".equals(known)?T.mainLockLastKnownFullLocked():"Unlocked".equals(known)?T.mainLockLastKnownFullUnlocked():T.mainLockLastKnownFull(known.toLowerCase(java.util.Locale.ROOT));
             // Another write in flight (an automatic one right after connecting) no longer disables the switch: the tap waits for it.
             // Not ready, a state shown is the saved one: riding mode's switch, which stays on screen, says it's the last known.
+            // A lock change waiting (LockWaitLook): the switch says Updating… in the confirmed state's colours until the readback.
+            boolean lockWaiting=LockWaitLook.waiting(ready,lockQueue.waiting(),"lock".equals(pending));
+            lockControl.setWaiting(lockWaiting);
             lockControl.update(shownLock,ready&&!editing&&lockOffered(ble,shownLock),ready?null:description);
             // The scooter hasn't confirmed the lock change: from the tap (a waiting or sent tap), else the write's own start
             // (an automatic one, or a tap from before a theme change rebuilt the activity). A spinner on the thumb after 1 s.
-            lockControl.pending(ready&&(lockQueue.waiting()||"lock".equals(pending)),lockQueue.waiting()?lockQueue.requestedAt():ble==null?0:ble.pendingSinceMs());
+            lockControl.pending(lockWaiting,lockQueue.waiting()?lockQueue.requestedAt():ble==null?0:ble.pendingSinceMs());
             if(offlineTitle!=null){
                 // The scooter name is already in the Home header; repeating it can fill
                 // a narrow card and push Cancel out of view at larger system font sizes.
@@ -2338,6 +2341,8 @@ public final class MainActivity extends Activity implements ScreenHost {
         }
         if(!dashboardLocks.isEmpty())loadLockViews(dashboardLocks.get(0));
     }
+    /** Updating…: Home's lock title, and every lock switch's word and TalkBack state while a lock change waits (LockWaitLook). */
+    private static String lockUpdatingWord(){return T.mainLockUpdating();}
     private final class LockControl extends View {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.text.TextPaint words=new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -2375,6 +2380,10 @@ public final class MainActivity extends Activity implements ScreenHost {
                 // A riding-mode tap still waiting for a stop when its hold ends goes back then, readings or not.
                 if(stoppedGate!=null)MainActivity.this.handler.postDelayed(()->{if(!destroyed)redraw();},LockTapQueue.HOLD_MS+100);}
         }
+        /** A lock change waiting (LockWaitLook.waiting): Updating… in the confirmed state's colours, the knob on the asked side. */
+        private boolean waiting;
+        /** Whether a lock change waits for the scooter (LockWaitLook.waiting); set just before update, which draws and says it. */
+        void setWaiting(boolean waiting){this.waiting=waiting;}
         /** @param lastKnown the words for a saved, unconfirmed state (no live link), or null while the state is live */
         void update(Boolean locked,boolean enabled,String lastKnown){
             boolean changed=value==null?locked!=null:!value.equals(locked);
@@ -2387,7 +2396,9 @@ public final class MainActivity extends Activity implements ScreenHost {
             // A saved state isn't offered as a double-tap: the switch says it's the last known one, and unavailable.
             boolean saved=locked!=null&&lastKnown!=null;
             setContentDescription(locked==null?T.mainLockSwitchUnavailable():saved?lastKnown:locked?T.mainLockSwitchLocked():T.mainLockSwitchUnlocked());
-            if(Build.VERSION.SDK_INT>=30)setStateDescription(locked==null||saved?T.mainLockUnavailable():locked?T.mainLockLocked():T.mainLockUnlocked());
+            // While a change waits TalkBack keeps the confirmed state above and hears Updating… as the state (LockWaitLook.spoken).
+            if(Build.VERSION.SDK_INT>=30){LockWaitLook.Spoken spoken=LockWaitLook.spoken(locked,saved,waiting);
+                setStateDescription(spoken==LockWaitLook.Spoken.UNAVAILABLE?T.mainLockUnavailable():spoken==LockWaitLook.Spoken.UPDATING?lockUpdatingWord():spoken==LockWaitLook.Spoken.LOCKED?T.mainLockLocked():T.mainLockUnlocked());}
             invalidate();
         }
         private void cancelMotion(){if(motion!=null){motion.cancel();motion=null;}}
@@ -2450,36 +2461,40 @@ public final class MainActivity extends Activity implements ScreenHost {
             design.drawIcon(canvas,icon,Ui.withAlpha(color,words.getAlpha()),(left+right)/2,h/2,size);
         }
         /** The state word alone, centred on the bar's height; false when it cannot fit the lane. */
-        private boolean drawState(Canvas canvas,String state,float left,float right,float h){
+        private boolean drawState(Canvas canvas,String state,int color,float left,float right,float h){
             int alpha=words.getAlpha();
             android.text.TextPaint head=new android.text.TextPaint(words);
             head.setTypeface(design.semibold());head.setTextSize(design.sp(15));
             if(head.measureText(state)>right-left)head.setTextSize(design.sp(13));
             Paint.FontMetrics metrics=head.getFontMetrics();
             if(metrics.descent-metrics.ascent>h||head.measureText(state)>right-left)return false;
-            head.setColor(!available?design.dim:Boolean.FALSE.equals(shown())?LockThumbInk.unlockedWord(design.dark,design.accentText):design.text);head.setAlpha(alpha);
+            head.setColor(color);head.setAlpha(alpha);
             canvas.drawText(state,(left+right)/2,h/2-(metrics.ascent+metrics.descent)/2,head);
             return true;
         }
         /** Locked: a white knob on the right (the text colour on the light theme). Unlocked: red knob on the left. Tap anywhere or slide to change. */
         @Override protected void onDraw(Canvas canvas){
             super.onDraw(canvas);float x=0,y=0,w=getWidth(),h=getHeight();if(w<=0||h<=0)return;Boolean value=shown();
-            boolean locked=Boolean.TRUE.equals(value),unlocked=Boolean.FALSE.equals(value);
+            boolean locked=Boolean.TRUE.equals(value);
+            // The colours (track, stroke, thumb, padlock, words): the knob's side, or while a change waits the state the
+            // scooter last confirmed (LockWaitLook), so a waiting tap never looks like the state it asked for.
+            Boolean look=LockWaitLook.colours(this.value,value,waiting);
+            boolean looksLocked=Boolean.TRUE.equals(look),looksUnlocked=Boolean.FALSE.equals(look);
             // Lock bar: the slider is the card, so it reaches the cell edges with the cards' 20 dp corners.
             float edge=compact?design.dp(1)/2f:design.dp(1);
             track.set(x+edge,y+edge,x+w-edge,y+h-edge);float r=compact?Math.min(design.dp(20),track.height()/2):track.height()/2;
             paint.setShader(null);paint.setStyle(Paint.Style.FILL);
             if(compact){paint.setColor(design.surface);canvas.drawRoundRect(track,r,r,paint);}
-            if(unlocked&&available){paint.setShader(new android.graphics.LinearGradient(track.left,0,track.right,0,Ui.withAlpha(design.accent,82),Ui.withAlpha(design.accent,20),android.graphics.Shader.TileMode.CLAMP));}
+            if(looksUnlocked&&available){paint.setShader(new android.graphics.LinearGradient(track.left,0,track.right,0,Ui.withAlpha(design.accent,82),Ui.withAlpha(design.accent,20),android.graphics.Shader.TileMode.CLAMP));}
             else paint.setColor(compact?design.surface:design.dark?design.bg:design.raised);
             canvas.drawRoundRect(track,r,r,paint);paint.setShader(null);
-            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(design.dp(1));paint.setColor(unlocked&&available?Ui.withAlpha(design.accent,110):design.raised);canvas.drawRoundRect(track,r,r,paint);paint.setStyle(Paint.Style.FILL);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(design.dp(1));paint.setColor(looksUnlocked&&available?Ui.withAlpha(design.accent,110):design.raised);canvas.drawRoundRect(track,r,r,paint);paint.setStyle(Paint.Style.FILL);
             // A tall card is still a horizontal switch. Keep the thumb and its travel
             // independent of card height, and share that geometry with touch tracking.
             LockSliderGeometry geometry=sliderGeometry();
             float knob=geometry.radius;
             float cx=geometry.centerFor(position);
-            int thumb=LockThumbInk.thumb(available,locked,design.dark,design.dim,design.accent,design.text,android.graphics.Color.WHITE);
+            int thumb=LockThumbInk.thumb(available,looksLocked,design.dark,design.dim,design.accent,design.text,android.graphics.Color.WHITE);
             // Speed trail: a few faint, shrinking discs back to where the thumb was a moment ago,
             // inside the track and under the crisp thumb. It empties within ~60 ms of stopping.
             if(!trail.isEmpty()&&available&&Ui.motionEnabled()){
@@ -2497,7 +2512,7 @@ public final class MainActivity extends Activity implements ScreenHost {
             }else if(!trail.isEmpty()&&!Ui.motionEnabled())trail.clear();
             paint.setColor(thumb);canvas.drawCircle(cx,h/2,knob,paint);
             // Locked on the light theme: the text colour's thumb with a white padlock, as the dark theme's white one with a dark padlock.
-            int glyph=LockThumbInk.glyph(available,locked,design.dark,design.surface,design.bg,design.onAccent);
+            int glyph=LockThumbInk.glyph(available,looksLocked,design.dark,design.surface,design.bg,design.onAccent);
             // Waiting over a second for the scooter to confirm: the thumb turns a spinner where its padlock was.
             if(spinning&&waitLook.showing(SystemClock.elapsedRealtime())){
                 // In the padlock's colour, which stands out from the thumb on both themes (LockThumbInk).
@@ -2505,17 +2520,19 @@ public final class MainActivity extends Activity implements ScreenHost {
                 float ring=knob*.5f;RectF spot=new RectF(cx-ring,h/2-ring,cx+ring,h/2+ring);
                 if(PendingSpinner.draw(canvas,spot,paint,design.dp(2.5f),ink,Ui.withAlpha(ink,60))&&resumed&&isShown())postInvalidateOnAnimation();
                 paint.setStyle(Paint.Style.FILL);
-            }else design.drawIcon(canvas,locked?"lock":"unlock",glyph,cx,h/2,knob*0.95f);
+            }else design.drawIcon(canvas,looksLocked?"lock":"unlock",glyph,cx,h/2,knob*0.95f);
             // The accessibility label keeps the full tap-or-slide action; the arrow shows the slide direction.
             String label=value==null?T.mainLockUnavailable():locked?T.mainLockActionUnlock():T.mainLockActionLock();
             words.setTypeface(design.semibold());
-            words.setTextSize(design.sp(13));words.setColor(!available?design.dim:unlocked?LockThumbInk.unlockedWord(design.dark,design.accentText):design.muted);
+            words.setTextSize(design.sp(13));words.setColor(!available?design.dim:looksUnlocked?LockThumbInk.unlockedWord(design.dark,design.accentText):design.muted);
             // Let the knob pass through the label's space without obscuring its words.
             words.setAlpha(Math.round(255*Math.max(0,1-4*Math.abs(position-(locked?1:0)))));
             boolean arrow=available&&value!=null&&!dragging;
             // The narrow-label ladder: the word, its short rung, then the icon alone, never a blank lane and never a
             // smaller word. The arrow is decorative, so it goes before the word does.
-            String[] rungs=lockRungs(value,locked);
+            // The lock bar's word: Updating… while a change waits, else the confirmed state's (LockWaitLook.compactWord).
+            LockWaitLook.Word state=LockWaitLook.compactWord(this.value,waiting);
+            String[] rungs=compact&&state==LockWaitLook.Word.UPDATING?new String[]{lockUpdatingWord()}:lockRungs(value,locked);
             if(arrow&&lockRung(rungs,lockRoom(true,w,geometry))<0)arrow=false;
             float lane=arrow?design.dp(18):design.dp(4);
             float textLeft=locked||value==null?x+design.dp(18):x+geometry.diameter+lane,textRight=locked||value==null?x+w-geometry.diameter-lane:x+w-design.dp(18);
@@ -2529,7 +2546,11 @@ public final class MainActivity extends Activity implements ScreenHost {
             // Its accessibility label always keeps the full tap/slide action text.
             String fitted=words.measureText(label)<=textWidth?label:"";
             words.setTextAlign(Paint.Align.CENTER);words.getFontMetrics(wordMetrics);
-            if(compact&&value!=null){if(!drawState(canvas,rungs[0],textLeft,textRight,h)&&!drawState(canvas,rungs[1],textLeft,textRight,h))drawLockIcon(canvas,locked?LOCK_ICON:UNLOCK_ICON,!available?design.dim:Boolean.FALSE.equals(shown())?LockThumbInk.unlockedWord(design.dark,design.accentText):design.text,textLeft,textRight,h);return;}
+            if(compact&&state!=LockWaitLook.Word.NONE){
+                int ink=!available?design.dim:looksUnlocked?LockThumbInk.unlockedWord(design.dark,design.accentText):design.text;
+                // Each rung at 15 sp, then 13; none fits: the confirmed state's padlock (Updating… has no short rung).
+                for(String rung:rungs)if(drawState(canvas,rung,ink,textLeft,textRight,h))return;
+                drawLockIcon(canvas,looksLocked?LOCK_ICON:UNLOCK_ICON,ink,textLeft,textRight,h);return;}
             if(!fitted.isEmpty())canvas.drawText(fitted,(textLeft+textRight)/2,h/2-(wordMetrics.ascent+wordMetrics.descent)/2,words);
             else drawLockWord(canvas,rungs,value==null?UNAVAILABLE_ICON:locked?UNLOCK_ICON:LOCK_ICON,textLeft,textRight,h);
         }
