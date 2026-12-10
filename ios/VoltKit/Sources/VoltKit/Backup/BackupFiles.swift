@@ -60,12 +60,15 @@ enum BackupFiles {
     }
 
     /// Streams one entry into a new file in 64 KiB blocks (AppDataArchive.copy with its limit), synced; the byte count.
-    static func extract(_ input: ByteReading, to target: URL, limit: Int64, hash: BackupHasher? = nil, refuse: String = "backup_engine_backup_exceeds_supported_storage") throws -> Int64 {
+    /// With `syncs`, the file is flushed on one of those threads while the caller goes on (their `await` waits for it);
+    /// `progress` counts the bytes written into its current step.
+    static func extract(_ input: ByteReading, to target: URL, limit: Int64, hash: BackupHasher? = nil, refuse: String = "backup_engine_backup_exceeds_supported_storage",
+                        progress: RestoreProgress = .none, syncs: RestoreWorkers? = nil) throws -> Int64 {
         try mkdir(target.deletingLastPathComponent())
         let sink = try FileSink(creating: target)
         do {
-            let total = try copy(input, sink, limit: limit, hash: hash, refuse: refuse)
-            try sink.close()
+            let total = try copy(input, CountingSink.wrap(sink, progress), limit: limit, hash: hash, refuse: refuse)
+            if let syncs { try sink.close(sync: false); syncs.sync(target) } else { try sink.close() }
             return total
         } catch { try? sink.close(sync: false); throw error }
     }

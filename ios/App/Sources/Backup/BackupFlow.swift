@@ -83,6 +83,19 @@ final class BackupFlow: ObservableObject {
     /// Set when the page wants the file picker (restore) or the save sheet (back up).
     @Published var picking = false
     @Published var saving = false
+    /// The bar of the wait running now (opening the file, the review, the restore: 2.0.9); nil where the spinner shows.
+    @Published private(set) var bar: RestoreBar?
+    /// What the bar follows (the engine reports into it).
+    private(set) var following: RestoreProgress?
+    private var stopTicking: (() -> Void)?
+    /// The screen's steady clock, in ms (tests script it).
+    var clockMs: () -> Int64 = { Int64(ProcessInfo.processInfo.systemUptime * 1000) }
+    /// Reads the wait every RestoreBar.tick seconds on the main queue until the returned stop runs (tests tick by hand).
+    var ticker: (@escaping () -> Void) -> (() -> Void) = { tick in
+        let timer = Timer(timeInterval: RestoreBar.tick, repeats: true) { _ in tick() }
+        RunLoop.main.add(timer, forMode: .common)
+        return { timer.invalidate() }
+    }
 
     private var inventory: OrderedMap<[Int64]>?
     private var picked: URL?
@@ -151,11 +164,35 @@ final class BackupFlow: ObservableObject {
     var running: Bool { busy || operations > 0 }
 
     private func setBusy(_ message: String) { busy = true; status = message }
-    private func retry(_ message: String) { busy = false; status = message }
-    private func done(_ message: String) { busy = false; terminal = true; status = message; page = page == .counting ? .ended : page }
+    private func retry(_ message: String) { untrack(); busy = false; status = message }
+    private func done(_ message: String) { untrack(); busy = false; terminal = true; status = message; page = page == .counting ? .ended : page }
     private func reset(_ title: String, _ page: Page) {
+        untrack()
         self.title = title; self.page = page; status = ""; categories = []; selectAllShown = false; replaceAll = nil
         destinations = []; reviewLines = []; reviewNotes = []; askingPassword = false; passwordError = nil; repeatError = nil; fileNote = nil; ownerOnly = false
+    }
+    /// A new wait's bar, in the spinner's place (BackupActivity.track); the engine reports into what it returns.
+    private func track() -> RestoreProgress {
+        untrack()
+        let next = RestoreProgress()
+        following = next
+        bar = RestoreBar()
+        tick()
+        stopTicking = ticker { [weak self] in self?.tick() }
+        return next
+    }
+    private func untrack() {
+        stopTicking?()
+        stopTicking = nil
+        following = nil
+        bar = nil
+    }
+    /// One look at the wait (BackupActivity.tick): the bar, the step's words and its count; gone once nothing waits.
+    func tick() {
+        guard let following, busy else { untrack(); return }
+        var next = bar ?? RestoreBar()
+        next.tick(following.now(), at: clockMs())
+        if next != bar { bar = next }
     }
     private static func refusal(_ error: Error) -> String {
         if let e = error as? BackupError { return e.message }
@@ -433,10 +470,10 @@ final class BackupFlow: ObservableObject {
     private func stageFile(_ password: String?) {
         guard let file = picked else { return }
         if !busy { setBusy(L.backupCheckingFile) }
-        let storage = self.storage
+        let storage = self.storage, following = track()
         submit { [self] in
             do {
-                let checked = try AppBackup.stage(storage, file: file, password: password)
+                let checked = try AppBackup.stage(storage, file: file, password: password, progress: following)
                 let data = AppBackup.hasData(storage, checked)
                 show {
                     if self.terminal { self.submit { try? BackupArchive.discard(storage, checked) }; return }
@@ -551,9 +588,10 @@ final class BackupFlow: ObservableObject {
         guard let current = staged else { return }
         let categories = chosenCategories, storage = self.storage
         setBusy(L.backupComparing)
+        let following = track()
         submit { [self] in
             do {
-                let checked = try AppBackup.plan(storage, current, categories, replace: replace, chosen: chosen)
+                let checked = try AppBackup.plan(storage, current, categories, replace: replace, chosen: chosen, progress: following)
                 show {
                     self.plan = checked
                     self.reviewAgain = { [weak self] in self?.review(replace: replace, chosen: chosen, note: L.backupChangedReview) }
@@ -579,10 +617,10 @@ final class BackupFlow: ObservableObject {
     func apply() {
         guard !busy, page == .review, let plan, let approved = staged else { return }
         setBusy(L.backupRestoring)
-        let storage = self.storage
+        let storage = self.storage, following = track()
         submit { [self] in
             do {
-                try AppBackup.apply(storage, plan)
+                try AppBackup.apply(storage, plan, progress: following)
                 show { self.staged = nil; self.restored = true; self.done(L.backupRestored) }
             } catch {
                 let e = error as? BackupError
