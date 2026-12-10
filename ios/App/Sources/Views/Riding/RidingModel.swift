@@ -111,7 +111,7 @@ final class RidingModel: ObservableObject {
     @Published private(set) var message: String?
     @Published private(set) var closed = false
     /// Range at this pace's still-learning sheet (RangeLearning), apart from the tune menu: a rebuild never reopens it.
-    @Published var learningSheet: LearningSheet?
+    @Published var learningSheet: LearningSheet? { didSet { sheetsChanged() } }
 
     /// The still-learning sheet's content, worked out when it opens (RidingScreen.learningTap).
     struct LearningSheet: Identifiable, Equatable {
@@ -167,6 +167,27 @@ final class RidingModel: ObservableObject {
                                     temperatureUnit: UnitPreferences.temperature(settings))
     }
 
+    /// The highlight's growth (Cell.grows with NumberView.growWith(widest(content))): for a reading whose widest values are
+    /// known (RidingHighlightSize.grows: the clock, ride and recording time, battery and the speeds), those values in the
+    /// rider's units and clock, the dash left out, up to the big number's largest size `cap`; nil for any other.
+    func highlightGrow(_ content: String?, cap: CGFloat) -> RidingGrow? {
+        guard let content, RidingHighlightSize.grows(content) else { return nil }
+        let samples: [RidingShown]
+        switch content {
+        case RidingLayout.CLOCK, RidingLayout.RIDE_TIME, RidingLayout.RECORDING_TIME:
+            // Words: the clock at 10:58:58 and 22:58:58 as it shows (seconds or not), the stopwatch at 10:58:58.
+            samples = chipSamples(content).map { text -> RidingShown in
+                var s = RidingShown()
+                s.main = text
+                return s
+            }
+        default:
+            samples = unitLineSamples(content)
+        }
+        let widest = samples.filter { !$0.main.isEmpty && $0.main != RidingShownFormat.noValue }
+        return widest.isEmpty ? nil : RidingGrow(samples: widest, cap: cap)
+    }
+
     /// A chip's widest values for its content (RidingScreen.samples with chip: true), in the rider's units, temperature
     /// unit, clock and this scooter's drive modes.
     // MARK: Lock (MainActivity.pumpLockQueue for riding mode's stopped-only tap)
@@ -175,7 +196,8 @@ final class RidingModel: ObservableObject {
     /// LockTapQueue.holdMs, then goes out once through ScooterConnection.lock (the same gated path and readback as
     /// Home's lock bar) or is put back with the moving words. Dropped with riding mode: nothing goes out after leaving.
     let lockQueue = LockTapQueue()
-    /// The last lock tap's refusal or failure, in Home's words, until the next tap (Android's toast).
+    /// The last lock tap's refusal or failure, in Home's words, until the next tap. It shows as Volt's floating message at
+    /// the foot (refuse: Android's toast), never inside the stopped controls.
     @Published private(set) var lockNote: String?
 
     private func lockConfirmed() -> Bool? {
@@ -200,10 +222,55 @@ final class RidingModel: ObservableObject {
         if Thread.isMainThread { MainActor.assumeIsolated { play() } } else { Task { @MainActor in play() } }
     }
 
-    /// A stopped Lock tap refused or put back: its words, and Android's reject buzz (Haptics.reject).
+    /// A stopped Lock tap refused or put back: its words as Volt's floating message, for Android's long toast's 3.5 s
+    /// (toast(lockQueue.takeFailureMessage()): over riding mode, the row under it unmoved), and Android's reject buzz
+    /// (Haptics.reject).
     private func refuse(_ words: String?) {
         lockNote = words
+        if let words, !words.isEmpty { float(words) }
         RidingModel.haptic { VoltHaptics.reject() }
+    }
+
+    /// A note Home's lock bar gets while riding mode shows it (a refusal at send, a doubt after the readback). Android's
+    /// riding lock is the switch alone and toasts it (pumpLockQueue's toast(ble.displayMessage())): it floats at the foot.
+    /// The words a refusal has just floated aren't floated twice, and nothing shows once riding mode has closed.
+    func lockBarNote(_ note: String?) {
+        guard !closed, let note, !note.isEmpty, note != lockNote else { return }
+        float(note)
+    }
+
+    // MARK: The floating Lock words and riding mode's sheets (#1056 r1 F02)
+
+    /// Whether one of riding mode's sheets is up (the tune menu's editor with its own sheets, or Range at this pace's
+    /// still-learning sheet): Volt's floating message is drawn under them.
+    var sheetUp: Bool { picker.isOpen || learningSheet != nil }
+    /// Words that arrived under a sheet (or were showing when one opened), shown when the last sheet closes. Android's
+    /// toast floats over its dialogs; here a sheet would hide the message for its whole 3.5 s, so it waits instead.
+    private(set) var heldWords: String?
+    /// The serial of the message this model floated, so a sheet opening takes down only riding mode's own words.
+    private var floatedSerial: Int?
+
+    /// Lock's words as Volt's floating message, for Android's long toast's 3.5 s, or held while a sheet is up.
+    private func float(_ words: String) {
+        guard !closed else { return }
+        if sheetUp { heldWords = words; return }
+        heldWords = nil
+        app?.rides.notifyLong(words)
+        floatedSerial = app?.rides.message?.serial
+    }
+
+    /// A sheet opened or closed: words showing go under the opened sheet's hold; held words show once none is up.
+    func sheetsChanged() {
+        guard !closed else { heldWords = nil; return }
+        if sheetUp {
+            if let m = app?.rides.message, m.serial == floatedSerial {
+                heldWords = m.text
+                floatedSerial = nil
+                app?.rides.withdrawMessage(m.text)
+            }
+        } else if let words = heldWords {
+            float(words)
+        }
     }
 
     /// One look at a waiting tap: each refresh, and at once after a tap.
@@ -630,6 +697,7 @@ final class RidingModel: ObservableObject {
         if learningSheet != nil && !picker.isOpen {
             if RangeLearning.closes(kmh: peak) { learningSheet = nil }
         } else if picker.update(speedKmh: peak) { message = nil }
+        if heldWords != nil { sheetsChanged() }
         // The ride history changed (a recording stopped, from here or anywhere): ask again, so the "?" counts it.
         if !simulating && session.relearnDue(app.learnedRangeRevision) { relearn() }
         next.learningSeen = settings.bool(forKey: RangeLearning.SEEN_KEY)
@@ -1080,8 +1148,19 @@ final class RidingModel: ObservableObject {
 
     /// The brightness slider's − and + (this screen's look only).
     func brightnessStep(_ delta: Int) {
+        // Only while riding mode is open (RidingDisplay.changed: state.active()): a tap during the exit's fade does nothing.
+        guard !closed else { return }
         brightness.step(delta, clock.nowMs)
         // Each step ticks (RidingDisplay.changed).
+        RidingModel.haptic { VoltHaptics.tick() }
+        refresh()
+    }
+
+    /// A touch on the brightness track landing on `notch` (RidingDisplay.Track): a notch other than the one shown is chosen
+    /// and ticks; the view calls this once per new notch under the finger.
+    func brightnessTouch(_ notch: Int) {
+        guard !closed, notch != brightness.notch() else { return }
+        brightness.choose(notch, clock.nowMs)
         RidingModel.haptic { VoltHaptics.tick() }
         refresh()
     }
@@ -1110,12 +1189,13 @@ final class RidingModel: ObservableObject {
     /// The tune disc: the picker opens only while the stopped controls show.
     func openPicker() -> Bool {
         guard picker.open(allowed: snapshot.stoppedShown && !closed) else { return false }
+        sheetsChanged()
         // Speeds from before the menu opened don't count against it (a fresh faster speed still does: menuKmh).
         let c = app?.connection
         _ = menuKmh(c?.session, ready: c?.phase == .ready, now: clock.nowMs)
         return true
     }
-    func pickerDismissed() { picker.dismissed() }
+    func pickerDismissed() { picker.dismissed(); sheetsChanged() }
     /// The tune menu's settings save only while it's open and the live speed is under the menu's close speed, judged at
     /// the moment of the change (RidingScreen.menuChangeAllowed), not only at the next refresh.
     func settingsMayChange() -> Bool { menuChangeAllowed() }

@@ -362,7 +362,7 @@ struct RidingRing: View {
         let g = RidingRing.geometry(size, maxShare: maxShare, averageShare: averageShare)
         let full = Double(RidingFrames.RING_START_DEG + RidingFrames.RING_SWEEP_DEG)
         let round = StrokeStyle(lineWidth: g.stroke, lineCap: .round)
-        ctx.stroke(arc(g, to: full), with: .color(VoltPalette.surface), style: round)
+        ctx.stroke(arc(g, to: full), with: .color(RidingColors.card), style: round)
         for t in g.ticks {
             var p = Path(); p.move(to: t.from); p.addLine(to: t.to)
             ctx.stroke(p, with: .color(VoltPalette.outline), style: StrokeStyle(lineWidth: RidingRing.TICK_WIDTH, lineCap: .round))
@@ -395,6 +395,8 @@ struct RidingRing: View {
 struct RidingBesideCell: View {
     let shown: RidingShown
     let maxSize: CGFloat
+    /// The highlight's growth into spare room (Cell.grows: RidingHighlightSize); nil for the battery row.
+    var grow: RidingGrow? = nil
     @Environment(\.ridingLearning) private var learningHook
 
     var body: some View {
@@ -405,7 +407,7 @@ struct RidingBesideCell: View {
                 let fits = RidingBesideCell.fits(shown, maxSize: maxSize, line: g.size)
                 let number = fits ? RidingBesideCell.numberWidth(g.size.width) : g.size.width
                 HStack(spacing: 0) {
-                    RidingNumber(shown: shown, maxSize: maxSize).frame(width: number, height: g.size.height)
+                    RidingNumber(shown: shown, maxSize: maxSize, grow: grow).frame(width: number, height: g.size.height)
                     if fits {
                         RidingSegments(shown: shown)
                             .frame(width: Swift.max(0, g.size.width - number - CGFloat(RidingFocus.BESIDE_GAP_DP)),
@@ -426,16 +428,27 @@ struct RidingBesideCell: View {
         Swift.max(0, (line - CGFloat(RidingFocus.BESIDE_GAP_DP)) / (1 + CGFloat(RidingFocus.SEGMENTS_WEIGHT)))
     }
 
-    /// NumberView.referenceEms: "88%" at size 100, unit beside: its width and digits' height per point of size.
-    static func referenceEms(_ shown: RidingShown) -> (width: Float, height: Float) {
-        let f = RidingNumberView.fonts(100, unitBelow: false)
-        let width = RidingNumberView.width(shown.prefix, f.small) + RidingNumberView.width("88", f.big) + RidingNumberView.width(shown.suffix, f.small)
-        return (Float(width / 100), Float(RidingNumberView.cap(f.big) / 100))
+    /// NumberView.referenceEms: "88%" (Fmt.percent of 88, never the value on show) at size 100: its width and its height
+    /// per point of size, the unit beside, or under it (its width counted alone, its cap height 1.9 times below).
+    static func referenceEms(unitBelow: Bool = false) -> (width: Float, height: Float) {
+        let f = RidingNumberView.fonts(100, unitBelow: unitBelow)
+        let full = TextCatalog.string("fmt_percent", "88")
+        let at = full.range(of: "88")
+        let prefix = at.map { String(full[..<$0.lowerBound]) } ?? ""
+        let suffix = at.map { String(full[$0.upperBound...]) } ?? ""
+        let unit = RidingNumberView.width(suffix, f.small)
+        var width = RidingNumberView.width(prefix, f.small) + RidingNumberView.width("88", f.big) + (unitBelow ? 0 : unit)
+        var height = RidingNumberView.cap(f.big)
+        if unitBelow {
+            width = Swift.max(width, unit)
+            height += RidingNumberView.cap(f.small) * 1.9
+        }
+        return (Float(width / 100), Float(height / 100))
     }
 
     /// Cell.onMeasure's rule for the segments beside: the line's size against the number's 60 pt floor.
     static func fits(_ shown: RidingShown, maxSize: CGFloat, line: CGSize) -> Bool {
-        let ems = referenceEms(shown)
+        let ems = referenceEms()
         return RidingFocus.gaugeFits(.BESIDE, boxWidth: Float(line.width), boxHeight: Float(line.height), maxDp: Float(maxSize),
                                      widthEm: ems.width, heightEm: ems.height)
     }
@@ -446,6 +459,11 @@ struct RidingBesideCell: View {
 struct RidingSegments: View {
     let shown: RidingShown
     static let GAP: CGFloat = 5
+
+    /// The lit colour (Segments.set, Meter's bandColor): the band's (red, amber, else ok), dim while stale.
+    static func color(_ shown: RidingShown) -> Color {
+        RidingColors.tone(shown.tone == .dim ? .dim : shown.tone == .text ? .ok : shown.tone)
+    }
 
     /// Each segment's rect and corner radius for a width and height; none when there's no room.
     static func layout(_ size: CGSize) -> (rects: [CGRect], radius: CGFloat) {
@@ -458,7 +476,7 @@ struct RidingSegments: View {
 
     var body: some View {
         let lit = shown.percent.isNaN ? 0 : RidingFocus.segments(shown.percent)
-        let on = RidingColors.tone(shown.tone == .dim ? .dim : shown.tone == .text ? .ok : shown.tone)
+        let on = RidingSegments.color(shown)
         Canvas { ctx, size in
             let l = RidingSegments.layout(size)
             for (i, r) in l.rects.enumerated() {
@@ -468,3 +486,51 @@ struct RidingSegments: View {
         .accessibilityHidden(true)
     }
 }
+
+/// The highlight's growth (Cell.grows, NumberView.growWith): its number may grow past its designed size into room its spot
+/// has spare, to the size at which the widest of `samples` fits (RidingHighlightSize.px), never past the big number's
+/// largest size (`cap`) nor 1.3 times its own. The samples are the reading's widest values, never the value on show.
+struct RidingGrow: Equatable {
+    var samples: [RidingShown]
+    var cap: CGFloat
+}
+
+/// Cell.fitGauge for a spot a battery was moved to, under the number (RidingFocus.gaugeFor: the segments as an 18 pt strip
+/// under the big number, a meter of 8 pt under the bottom row's tiles and the range): 6 pt under the number, only while
+/// the number keeps 90% of its size beside it (RidingFocus.gaugeFits on "88%"); otherwise the number has the room alone.
+struct RidingGaugedNumber: View {
+    let shown: RidingShown
+    let maxSize: CGFloat
+    let gauge: RidingFocus.Gauge
+    var unitBelow = false
+    var centered = false
+    var grow: RidingGrow? = nil
+
+    var body: some View {
+        GeometryReader { g in
+            let fits = RidingGaugedNumber.fits(gauge, maxSize: maxSize, unitBelow: unitBelow, box: g.size)
+            let below = CGFloat(RidingFocus.belowDp(gauge))
+            VStack(alignment: .leading, spacing: 0) {
+                RidingNumber(shown: shown, maxSize: maxSize, unitBelow: unitBelow, centered: centered, grow: grow)
+                    .frame(width: g.size.width, height: fits ? Swift.max(0, g.size.height - below) : g.size.height)
+                if fits {
+                    bar.frame(width: g.size.width, height: below - CGFloat(RidingFocus.BELOW_GAP_DP))
+                        .padding(.top, CGFloat(RidingFocus.BELOW_GAP_DP))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var bar: some View {
+        if gauge == .STRIP_BELOW { RidingSegments(shown: shown) } else { RidingMeter(shown: shown) }
+    }
+
+    /// Cell.onMeasure for a gauge under the number: the number's box with the gauge's room in it, against the number's
+    /// size there alone.
+    static func fits(_ gauge: RidingFocus.Gauge, maxSize: CGFloat, unitBelow: Bool, box: CGSize) -> Bool {
+        let ems = RidingBesideCell.referenceEms(unitBelow: unitBelow)
+        return RidingFocus.gaugeFits(gauge, boxWidth: Float(box.width), boxHeight: Float(box.height), maxDp: Float(maxSize),
+                                     widthEm: ems.width, heightEm: ems.height)
+    }
+}
+
