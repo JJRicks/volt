@@ -1064,6 +1064,9 @@ public final class RideStore {
         if (clean.isEmpty()) throw new IllegalArgumentException("A ride needs a name");
         Accumulator ride = active != null && active.id.equals(id) ? active : read(file(id));
         if (ride == null) throw new IOException("Ride does not exist");
+        // A failed FAST write whose cut-back failed too is cut first, as the next frame's write would, so that cut can't
+        // take this RENAME with it (#1053 round 2, F03).
+        if (ride == active && fastCut >= 0) { cutTo(file(id), fastCut); fastCut = -1; tailTorn = false; }
         repairTail(file(id));
         append(file(id), row("RENAME", ride.lastWall, ride.lastMono, "", "", "", "", "", "", "", "", "", clean));
         ride.label = clean; ride.closeFast();
@@ -2083,6 +2086,9 @@ public final class RideStore {
             List<String> row;
             while ((row = csvRecord(reader)) != null) {
                 if (row.size() != 15) continue;
+                // A FAST row inside a frame (never written by Volt) is dropped, and the frame kept, as a replay ignores it
+                // and keeps the frame (#1053 round 2, F04). Other rows Volt doesn't know still end the frame.
+                if (pending != null && "1".equals(row.get(0)) && FAST_ROW.equals(row.get(1))) continue;
                 if ("BEGIN".equals(row.get(1))) { pending = new ArrayList<List<String>>(); pending.add(row); }
                 else if ("SENSOR".equals(row.get(1))) { if (pending != null && pending.size() <= MAX_METRICS) pending.add(row); }
                 else if ("COMMIT".equals(row.get(1))) {
@@ -2106,7 +2112,10 @@ public final class RideStore {
      * (sample() never counted them).
      */
     private long fastCut = -1;
+    /** Test-only: how many of the next cuts fail (0, as always in the app: none). */
+    static volatile int cutFailuresForTests = 0;
     private static void cutTo(File journal, long length) throws IOException {
+        if (cutFailuresForTests > 0) { cutFailuresForTests--; throw new IOException("EIO"); } // Test-only (cutFailuresForTests).
         try (java.io.RandomAccessFile out = new java.io.RandomAccessFile(journal, "rw")) { if (out.length() > length) out.setLength(length); }
     }
     private void appendActive(String text) throws IOException { appendActive(text, false); }

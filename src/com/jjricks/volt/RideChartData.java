@@ -27,28 +27,36 @@ public final class RideChartData {
         /** The catalog id of the legend name, or -1 for a series whose label is already display text. */
         private final int labelId;
         private double drawnFrom = Double.NaN, drawnTo; private int drawnColumns; private int[] drawn;
+        /**
+         * A line drawn at reading time (fastValues): each segment's last frame time, by segment; null for every other line.
+         * Its last reading in a segment was measured before that frame, so sampleAt holds it up to there (heldAt).
+         */
+        private final Map<Integer, Long> segmentEnds;
         /** Power on an unsigned ride where RegenInference moved points below zero: the plotted direction isn't measured. */
         boolean directionInferred;
         /** Set by the screen (catalog text can't be read while building off the main thread). */
         public String directionNote;
         Series(int index, String unit, List<Value> values) { this(index, unit, values, false); }
-        Series(int index, String unit, List<Value> values, boolean fullDetail) {
-            this(KEYS[index], LABELS[index], LABEL_IDS[index], unit, COLORS[index], index, values, null, fullDetail, false);
+        Series(int index, String unit, List<Value> values, boolean fullDetail) { this(index, unit, values, fullDetail, null); }
+        /** A ride line; segmentEnds (each segment's last frame time) for a line drawn at reading time, else null. */
+        Series(int index, String unit, List<Value> values, boolean fullDetail, Map<Integer, Long> segmentEnds) {
+            this(KEYS[index], LABELS[index], LABEL_IDS[index], unit, COLORS[index], index, values, null, fullDetail, false, segmentEnds);
         }
         /** A recorded series with its own label and scale, using the same inspection and
          * gap-preserving pixel buckets as ride data. The caller cannot mutate its source list. */
         public Series(String key, String label, String unit, int color, int index,
                       List<Value> values, ChartScale.Range scale) {
-            this(key, label, -1, unit, color, index, values, scale, false, true);
+            this(key, label, -1, unit, color, index, values, scale, false, true, null);
         }
         /** A recorded series whose English label has a catalog name, labelId (ChargeChartData's series). */
         Series(String key, String label, int labelId, String unit, int color, int index,
                List<Value> values, ChartScale.Range scale) {
-            this(key, label, labelId, unit, color, index, values, scale, false, true);
+            this(key, label, labelId, unit, color, index, values, scale, false, true, null);
         }
         private Series(String key, String label, int labelId, String unit, int color, int index,
-                       List<Value> values, ChartScale.Range requestedScale, boolean fullDetail, boolean custom) {
-            this.labelId = labelId;
+                       List<Value> values, ChartScale.Range requestedScale, boolean fullDetail, boolean custom,
+                       Map<Integer, Long> segmentEnds) {
+            this.labelId = labelId; this.segmentEnds = segmentEnds;
             this.index = index; this.key = key; this.label = label; this.unit = unit; this.color = color;
             this.values = Collections.unmodifiableList(custom ? new ArrayList<>(values) : values);
             values = this.values;
@@ -101,13 +109,29 @@ public final class RideChartData {
                     if (left.time < time && time < right.time && connects(left, right))
                         return time - left.time <= right.time - time ? left : right;
                 }
+                for (int i = 0; i < values.size(); i++)
+                    if (heldAt(values.get(i), i + 1 < values.size() ? values.get(i + 1) : null, time)) return values.get(i);
                 return null;
             }
             int next = bound(time, false);
             if (next < values.size() && values.get(next).time == time) return values.get(next);
-            if (next == 0 || next == values.size()) return null;
-            Value left = values.get(next - 1), right = values.get(next);
-            return connects(left, right) ? time - left.time <= right.time - time ? left : right : null;
+            if (next == 0) return null;
+            Value left = values.get(next - 1), right = next < values.size() ? values.get(next) : null;
+            if (connects(left, right)) return time - left.time <= right.time - time ? left : right;
+            return heldAt(left, right, time) ? left : null;
+        }
+        /**
+         * Whether a line drawn at reading time shows left at time: left is its last reading in its segment (right, the
+         * point after it, is null or in another segment), time is after it but no later than the segment's last frame,
+         * and within connects()'s gap. Such a line ends before its frames do (a reading is measured before the frame that
+         * records it), so without this the readout at the chart's end, or at a segment's last frame, shows nothing where a
+         * 1 Hz line, drawn at its frames, shows its last reading (#1053 round 2).
+         */
+        private boolean heldAt(Value left, Value right, double time) {
+            if (segmentEnds == null || left == null || left.value == null || !Double.isFinite(left.value) || !(time > left.time)) return false;
+            if (right != null && right.segment == left.segment) return false;
+            Long end = segmentEnds.get(left.segment);
+            return end != null && time <= end && time - left.time <= Math.max(10000, typicalIntervalMs * 3);
         }
         /** Half-open point range includes one neighbor on either side for clipped edge segments. */
         public int[] visibleRange(double from,double to){
@@ -302,7 +326,8 @@ public final class RideChartData {
         for (int position = 0; position < points.size(); position++) {
             checkCanceled(); RideStore.checkDetailMemory();
             RideStore.Point p = points.get(position);
-            if (p.segment != segment) { segment = p.segment; segmentStart = p.elapsedMs; }
+            // A new segment starts the dedupe again: a clock equal to the last segment's (a reboot) is a new reading (#1053 round 2, F01).
+            if (p.segment != segment) { segment = p.segment; segmentStart = p.elapsedMs; lastRead = Long.MIN_VALUE; lastIndex = -1; }
             Double v = index == 0 ? shownPower(p, regen, position) : speed ? p.speedKmh : p.voltageV;
             if (v == null || !Double.isFinite(v)) { values.add(new Value(p.elapsedMs, v, p.segment)); continue; }
             long read = detail.readMono(position, speed);
@@ -358,12 +383,13 @@ public final class RideChartData {
     public static List<Series> forRide(RideStore.Detail detail, PhoneRideStore.Track phone, boolean miles, boolean inferRegen,
                                        RideStore.Summary ride, String temperatureUnit) {
         List<Series> lines = new ArrayList<>(forRide(detail.points, phone, miles, true, inferRegen, ride, temperatureUnit));
-        RegenInference.Label[] regen = null;
+        RegenInference.Label[] regen = null; Map<Integer, Long> ends = null;
         for (int i = 0; i < lines.size(); i++) {
             Series line = lines.get(i);
             if (line.index != 0 && line.index != 1 && line.index != 3 || !line.key.equals(KEYS[line.index]) || fastLine(detail, line.index) == null) continue;
             if (inferRegen && line.index == 0 && regen == null) regen = regenLabels(detail.points);
-            Series merged = new Series(line.index, line.unit, fastValues(detail, line.index, miles, line.index == 0 ? regen : null), true);
+            if (ends == null) { ends = new HashMap<>(); for (RideStore.Point p : detail.points) ends.merge(p.segment, p.elapsedMs, Math::max); }
+            Series merged = new Series(line.index, line.unit, fastValues(detail, line.index, miles, line.index == 0 ? regen : null), true, ends);
             merged.directionInferred = line.directionInferred;
             lines.set(i, merged);
         }
