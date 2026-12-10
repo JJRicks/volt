@@ -128,6 +128,13 @@
          Close is that button's word: use the same word as common_close ("Close") in this language. -->
     <string name="ios_backup_restored" volt:screen="Restore review" volt:purpose="status"
         volt:dnt="Volt">Restored. Tap Close to reload Volt.</string>
+    <!-- The last line of the Back up / Restore confirmation (Android's main_import_pause_body and the end of
+         main_import_restore_body, "Volt pauses until you reopen it."): on the iPhone Volt never closes; it pauses while
+         the Back up & restore page is open and picks up again when that page closes. -->
+    <string name="ios_import_pause_body" volt:screen="Import and backup" volt:purpose="explanation"
+        volt:dnt="Volt">Volt pauses until you close Back up &amp; restore.</string>
+    <string name="ios_import_restore_body" volt:screen="Import and backup" volt:purpose="explanation"
+        volt:dnt="Volt">Choose a backup, review its contents, then confirm. Nothing changes before you approve. Volt pauses until you close Back up &amp; restore.</string>
     <string name="ios_backup_no_address">%1$s has no Bluetooth address in this file, so this iPhone can\'t find it yet. It can connect once Find it nearby comes to the iPhone.</string>
     <!-- Export ride data on the iPhone (RidesScreen's hint under the formats): one file goes to the share sheet, several
          to a folder the rider picks. Android's words name Android's Save dialog and folder picker. -->

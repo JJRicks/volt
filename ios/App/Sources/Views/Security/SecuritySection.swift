@@ -96,8 +96,9 @@ struct SecuritySection: View {
     }
 }
 
+/// Ui.divider between Security's rows (D9): the raised colour, as every Settings card's.
 struct SecurityDivider: View {
-    var body: some View { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
+    var body: some View { SettingsDivider() }
 }
 
 /// MoreScreen.RowIcon: a 34 dp rounded box with the row's glyph (red, grey when the row is off), or a step's number in a

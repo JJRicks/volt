@@ -202,6 +202,28 @@ struct VoltPrimaryButtonStyle: ButtonStyle {
     }
 }
 
+/// Android's destructive button (Ui.dangerButton, Ui.java:280-286): the danger red's words, no fill, a 1 dp outline in
+/// the danger red at 110/255, 14 pt corners, the danger ripple; dim words while disabled.
+struct VoltDangerButtonStyle: ButtonStyle {
+    /// Ui.dangerButton's outline alpha, out of 255.
+    static let outlineAlpha = 110.0 / 255
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(VoltType.button.font)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, VoltMetrics.buttonPaddingHorizontal)
+            .padding(.vertical, VoltMetrics.buttonPaddingVertical)
+            .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
+            .foregroundStyle(enabled ? VoltPalette.danger : VoltPalette.muted)
+            .overlay(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
+                .strokeBorder(VoltPalette.danger.opacity(VoltDangerButtonStyle.outlineAlpha), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous))
+            .voltPress(configuration.isPressed, tint: VoltPress.dangerTint)
+    }
+}
+
 /// A rounded card on Volt's surface colour; `outlined` draws Android's hairline. `clips` keeps edge-to-edge rows inside
 /// the card's corners, so a first or last row's press tint follows the card's outline as Android's ripple does.
 struct VoltCard<Content: View>: View {

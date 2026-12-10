@@ -194,27 +194,40 @@ final class WholeWordTests: XCTestCase {
             let image = render(tile.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: width,
                                size: size, page: true, height: 400)
             save(image, "record-tile-recording-\(Int(width))-\(tag)")
-            func drawn(_ name: String?) -> UIImage {
+            // The pixel comparison draws both tiles off screen (ImageRenderer), not from a window: while any SwiftUI
+            // animation runs elsewhere in the test process, a window snapshot's record-glyph Canvas comes out in one of two
+            // anti-aliasings (edge pixels 1-2 levels apart) at random, so two equal tiles could differ (#1060's full suites).
+            let shownTile = offscreen(RecordTile(look: .recording, storage: true, ready: true, tap: {}), width: half, size: size)
+            func drawn(_ name: String?) -> Data? {
                 // RecordTile's recording look: the accent glyph, the text colour, the surface fill, a plain button.
                 let shown = Button(action: {}) {
                     RideTile(glyph: "record", glyphColor: VoltPalette.accent, fill: VoltPalette.surface) {
                         if let name { RideTileNames(names: [name], ink: VoltPalette.text) } else { Color.clear.frame(width: 0, height: 0) }
                     }
                 }
-                .buttonStyle(.plain).allowsHitTesting(false).frame(width: half, alignment: .leading)
-                return render(shown.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, VoltMetrics.pageSide), width: width,
-                              size: size, page: true, height: 400)
+                .buttonStyle(.plain)
+                return offscreen(shown, width: half, size: size)
             }
-            let reference = drawn(expected)
-            XCTAssertEqual(image.pngData(), reference.pngData(), "Record tile recording \(width) \(tag): drawn as «\(expected ?? "glyph alone")»")
+            XCTAssertNotNil(shownTile, "Record tile recording \(width) \(tag): drawn")
+            XCTAssertEqual(shownTile, drawn(expected), "Record tile recording \(width) \(tag): drawn as «\(expected ?? "glyph alone")»")
             XCTAssertNotNil(expected, "Record tile recording \(width) \(tag): a rung fits")
-            XCTAssertNotEqual(image.pngData(), drawn(nil).pngData(), "Record tile recording \(width) \(tag): not the glyph alone")
+            XCTAssertNotEqual(shownTile, drawn(nil), "Record tile recording \(width) \(tag): not the glyph alone")
             for other in rungs where other != expected {
-                XCTAssertNotEqual(image.pngData(), drawn(other).pngData(), "Record tile recording \(width) \(tag): not «\(other)»")
+                XCTAssertNotEqual(shownTile, drawn(other), "Record tile recording \(width) \(tag): not «\(other)»")
             }
             // "Rec." is a rung of its own, not a piece of "Recording".
             assertWhole(image, [L.rideRecordingState, RidingShownFormat.recordingRungs()[1]], whole: false, "Record tile recording \(width) \(tag)")
         } }
+    }
+
+    /// A tile's PNG at this width and text size, light, at 2x, drawn off screen (no window, no running animation's frame).
+    private func offscreen<V: View>(_ view: V, width: CGFloat, size: DynamicTypeSize) -> Data? {
+        VoltTextScale.contentSize = UIContentSizeCategory(size)
+        defer { VoltTextScale.contentSize = .large }
+        let renderer = ImageRenderer(content: view.frame(width: width, alignment: .leading)
+            .environment(\.dynamicTypeSize, size).environment(\.colorScheme, .light))
+        renderer.scale = 2
+        return renderer.uiImage?.pngData()
     }
 
     /// A tile name's one-line width at this text size (RideRecordTile.rung's lines[i]).

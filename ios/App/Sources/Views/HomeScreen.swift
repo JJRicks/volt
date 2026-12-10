@@ -259,13 +259,15 @@ struct MoreRowIcon: View {
     let key: String
     /// MoreScreen.Row.enabled: off, the glyph is Ui's dim (IconTile's !isEnabled()).
     var enabled = true
+    /// MoreScreen.dangerRow: the glyph in the danger red (RowIcon.danger).
+    var danger = false
     @Environment(\.colorScheme) private var scheme
     /// Ui.dim.
     static let dim = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x878982) : UIColor(hex: 0x7A7C76) })
 
     var body: some View {
         VoltLineIcon(key: key, size: VoltMetrics.moreRowIcon * 0.54)
-            .foregroundStyle(enabled ? VoltPalette.accent : MoreRowIcon.dim)
+            .foregroundStyle(!enabled ? MoreRowIcon.dim : danger ? VoltPalette.danger : VoltPalette.accent)
             .frame(width: VoltMetrics.moreRowIcon, height: VoltMetrics.moreRowIcon)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.rowIconRadius, style: .continuous)
                 .fill(scheme == .dark ? VoltPalette.background : VoltPalette.raised))

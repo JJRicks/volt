@@ -1344,6 +1344,8 @@
     "ios_dashboard_capacity_rides_unreadable":"4ce46aff83518e0dd904e87271f8cb445a62f4b38dd8a494e63d02bd65c5b0d9",
     "ios_dashboard_capacity_sample_data":"738a2babb027c4d3fcd3a0fd48086bbd874ea65b084db5e16e48b87dfc3c3d95",
     "ios_direction_unknown":"f536b586a4e324280d7c96534b5b5ec16e938f44bc9acb4960483afab9a8bca0",
+    "ios_import_pause_body":"dc9cce2007415546615f230925bac527dd0e13ddf609af0c5807e45e37853532",
+    "ios_import_restore_body":"c5cb304814c2739b38208e53035ebefe37932e9560eb0992ca26e4940a007911",
     "ios_key_copied":"37b698f01834d5bf7b915c16a642ee79b98cf698c8ffdcae272c1e115161c979",
     "ios_key_copy":"3eeb0bb1112af51da511df1dccb2ae412b17e42517eb523135405f621947f12c",
     "ios_key_hide":"c1e33fba41323dc3bd35d53c54f0f806fa9e555e2f093feb01ab0c290db1f6a9",

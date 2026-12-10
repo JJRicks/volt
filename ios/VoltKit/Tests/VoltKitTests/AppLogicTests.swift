@@ -211,8 +211,19 @@ final class DevKeyImportTests: XCTestCase {
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: documents) }
 
+    /// Writes in this test so far: each write gets its own modification time.
+    private var writes = 0
+
+    /// Writes a dev-import file and gives it a modification time no earlier write in this test had. DevKeyImport knows a
+    /// refused key.txt again by its size and modification time, and Linux stamps files from a coarse clock (one tick is
+    /// 1-4 ms): on a fast machine a same-length key.txt rewritten within one tick of a refusal looked like the refused
+    /// file and was wrongly refused again. A real developer's next file comes much later.
     private func write(_ name: String, _ text: String) throws {
-        try text.write(to: documents.appendingPathComponent("dev-import/" + name), atomically: true, encoding: .utf8)
+        let url = documents.appendingPathComponent("dev-import/" + name)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        writes += 1
+        let modified = Date(timeIntervalSince1970: 1_800_000_000 + Double(writes))
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
     }
 
     /// Files kept under dev-import/refused/ whose name ends with this (each refusal gets its own prefix).
