@@ -81,8 +81,8 @@ final class SettingsPagesPolishTests: XCTestCase {
                      "Views/Setup/SetupChecklistCard.swift", "Views/Setup/SetupConnect.swift", "Views/Service/ExperimentalView.swift",
                      "Views/Security/SecuritySection.swift"] {
             let t = try text(path)
-            let rest = t.replacingOccurrences(of: "SettingsDivider()", with: "").replacingOccurrences(of: "VoltDivider()", with: "")
-            XCTAssertFalse(rest.contains("Divider()"), "\(path): a system Divider")
+            // SwiftUI's own Divider() (the system hairline), not Volt's SettingsDivider(), VoltDivider() or SecurityDivider().
+            XCTAssertNil(t.range(of: "(?<![A-Za-z])Divider\\(\\)", options: .regularExpression), "\(path): a system Divider")
             XCTAssertFalse(t.contains("fill(VoltPalette.outline).frame(height: 1)"), "\(path): an outline-coloured divider")
         }
         let files = try XCTUnwrap(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
