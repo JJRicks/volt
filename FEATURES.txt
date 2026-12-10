@@ -32,9 +32,10 @@ See VERIFICATION.txt for executed checks and physical validation limits.
 NEW IN 2.0.9
 ------------
 - Ride recordings keep the faster live readings (read-only 0x71 speed and
-  0x72 voltage/current) as FAST journal rows, each kind only once Volt has
-  confirmed that reading on the scooter, and only answers the next own
-  update agrees with (at most 5 a second per kind); also with riding mode
+  0x72 voltage/current) as FAST journal rows: from the start on the
+  pre-verified UT5 Ultra X family (2585), elsewhere each kind once Volt's
+  riding-mode check has confirmed it; only answers the next own update
+  agrees with (at most 5 a second per kind); also with riding mode
   closed or the screen off while a ride records. Max speed, peak power and
   the expanded graph use them; earlier rides unchanged.
 - Riding mode: Volume buttons Normal/Ignored (default Normal; in backups);
