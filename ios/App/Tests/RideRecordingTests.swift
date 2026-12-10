@@ -364,6 +364,8 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(model.rides.stop(), .stopped)
         settle()
         let first = try XCTUnwrap(model.rides.undoOffer)
+        // Start refuses while the last ride's phone files are still being written ("finishing"): wait for them.
+        settle { !self.model.phone.isSaving }
         clock.advance(1_000)
         XCTAssertEqual(model.rides.start(), .started)
         ride(seconds: 5, speedTenths: 0)
