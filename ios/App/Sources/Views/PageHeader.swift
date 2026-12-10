@@ -80,6 +80,7 @@ struct PageBackLink: View {
     @State private var shown: String?
 
     var body: some View {
+        let found = PageHeader.parent(of: route, in: router.path)
         let parent = found ?? shown ?? HubPages.home
         let title = PageHeader.title(parent)
         Button { PageHeader.back(from: route, path: &router.path) } label: {
