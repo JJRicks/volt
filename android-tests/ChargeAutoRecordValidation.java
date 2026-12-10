@@ -676,19 +676,30 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
         // The tap guard (owner, Dec 10 2026): a tap as the bar appears is ignored, the bar and its offer stay; a tap after
         // the guard brings the ride back. Each is noted in the hold trace.
         List<String> traceBefore = new ArrayList<>(); main(() -> traceBefore.addAll(service.undoTrace()));
+        // "Ride kept" is a toast: read from the accessibility events, as SecurityHoldValidation does.
+        List<String> toasts = new CopyOnWriteArrayList<>();
+        getUiAutomation().setOnAccessibilityEventListener(event -> {
+            if (event.getEventType() != android.view.accessibility.AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return;
+            if (!getTargetContext().getPackageName().contentEquals(String.valueOf(event.getPackageName()))) return;
+            for (CharSequence t : event.getText()) if (t != null) toasts.add(t.toString());
+        });
         main(() -> { set(field(activity, "undoBar"), "shownAt", SystemClock.elapsedRealtime()); button.performClick(); });
         settle();
         require(undoBar() == bar && rideSummary(id) == null && onMainText(() -> service.undoOffer()).equals(id), "A tap inside the guard was not ignored");
         List<String> traceInside = new ArrayList<>(); main(() -> traceInside.addAll(service.undoTrace()));
         require(!traceInside.equals(traceBefore) && traceInside.get(traceInside.size() - 1).matches("undo\\.bar\\.inside \\d+ \\d+ ignored"),
                 "The ignored tap was not traced: " + traceInside);
+        require(!toasts.contains(String.valueOf(T.serviceRideKept())), "An ignored tap said Ride kept: " + toasts);
         SystemClock.sleep(ShortRideUndoGuard.GUARD_MS + 100);
         main(() -> button.performClick());
         await(() -> rideSummary(id) != null, 5 * S, "Undo did not bring the ride back");
         require(undoBar() == null && onMain(() -> service.undoOffer() == null), "The bar stayed after Undo");
         List<String> traceAfter = new ArrayList<>(); main(() -> traceAfter.addAll(service.undoTrace()));
         require(traceAfter.get(traceAfter.size() - 1).matches("undo\\.bar\\.outside \\d+ \\d+ restored"), "The Undo was not traced: " + traceAfter);
+        await(() -> toasts.contains(String.valueOf(T.serviceRideKept())), 5 * S, "The Undo did not say Ride kept");
+        await(() -> onMain(() -> !bar.isAttachedToWindow()), 5 * S, "The undone bar was never removed");
         screenshot("undo-kept-" + label);
+        getUiAutomation().setOnAccessibilityEventListener(null);
         log("tap guard: a tap as the bar appeared was ignored (" + traceInside.get(traceInside.size() - 1) + "); after the guard Undo restored (" + traceAfter.get(traceAfter.size() - 1) + ")");
         require(ridesSaved() == before + 1 && !held.exists(), "After Undo: not listed, or still held");
         for (Map.Entry<String, byte[]> f : heldFiles.entrySet()) {
