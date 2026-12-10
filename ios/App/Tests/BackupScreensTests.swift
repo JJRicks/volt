@@ -3,6 +3,7 @@
 // scooters a… with owner key ABCDEF012345 and b…, every namespace, 3 rides, 2 charges, history, layouts), chosen,
 // unlocked, reviewed and applied as Add and as Replace everything; every refusal and way back; leaving midway; a backup
 // written and saved or cancelled; keys never outside the Keychain double. The worker runs inline: no real time.
+import SwiftUI
 import XCTest
 import VoltKit
 @testable import Volt
@@ -291,6 +292,7 @@ final class BackupScreensTests: XCTestCase {
     }
 
     /// P54 C1b renders: the newer-Volt refusal on the restore page (375 and 393 pt; default, xxxLarge and AX5; dark and light).
+    @MainActor
     func testRenderABackupFromANewerVolt() throws {
         guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
         let p = try phone("newer-render", versionCode: 35)
