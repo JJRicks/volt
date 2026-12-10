@@ -113,7 +113,7 @@ struct LockBarView: View {
                     Capsule().strokeBorder(LockWaitLook.looksUnlocked(bar) ? VoltPalette.accent.opacity(0.45) : VoltPalette.outline,
                                            lineWidth: 1)
                     if wordInside { stateWord(geometry: geometry, width: CGFloat(width)) }
-                    knobView
+                    knobView(radius: CGFloat(geometry.radius))
                         .frame(width: CGFloat(geometry.radius * 2), height: CGFloat(geometry.radius * 2))
                         .position(x: CGFloat(geometry.centerFor(position)), y: proxy.size.height / 2)
                 }
@@ -260,17 +260,23 @@ struct LockBarView: View {
         toggle(target)
     }
 
+    /// Android's PendingSpinner on the thumb (MainActivity's lock slider: a ring half the thumb's radius, 2.5 dp strokes,
+    /// the padlock's ink over a faint ring of it at alpha 60), in place of the padlock while a change waits.
+    static func pendingSpinner(radius: CGFloat, ink: Color) -> some View {
+        VoltSpinner(side: radius, ink: ink, track: ink.opacity(60.0 / 255.0), stroke: 2.5, inset: 1.25, sweep: 100)
+    }
+
     /// Android's LockThumbInk: locked, a white knob with a dark padlock (the text colour's knob with a light padlock on
     /// the light theme); unlocked, a red knob with a white open padlock; waiting, a spinner where the padlock was, the
     /// knob on the asked side in the confirmed state's colours (LockWaitLook).
-    private var knobView: some View {
+    private func knobView(radius: CGFloat) -> some View {
         let locked = LockWaitLook.looksLocked(knobLocked: restingPosition == 1, bar: bar)
         let fill: Color = locked ? (scheme == .dark ? .white : VoltPalette.text) : VoltPalette.accent
         let ink: Color = locked ? (scheme == .dark ? Color(white: 0.12) : VoltPalette.background) : .white
         return ZStack {
             Circle().fill(fill).shadow(color: .black.opacity(0.18), radius: 2, y: 1)
             if bar.pending {
-                ProgressView().tint(ink)
+                LockBarView.pendingSpinner(radius: radius, ink: ink)
             } else {
                 Image(systemName: locked ? "lock.fill" : "lock.open.fill")
                     .voltSymbol(18, relativeTo: .title3, weight: .semibold)
@@ -533,7 +539,7 @@ private struct HomeLockDrawing: View, Animatable {
         return ZStack {
             Circle().fill(fill)
             if bar.pending {
-                ProgressView().tint(ink)
+                LockBarView.pendingSpinner(radius: knob, ink: ink)
             } else {
                 VoltLineIcon(key: locked ? "lock" : "unlock", size: knob * 0.95).foregroundStyle(ink)
             }

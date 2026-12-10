@@ -101,6 +101,9 @@ final class HomeRestTests: XCTestCase {
         XCTAssertEqual(VoltSpinner.start(ms: 1_250, moving: true), 90, accuracy: 1e-9)
         XCTAssertEqual(VoltSpinner.start(ms: 250, moving: false), -90)
         XCTAssertFalse(try source("Home/HomeStatusText.swift").contains("ProgressView()"))
+        // The lock thumb's waiting spinner too (PendingSpinner): a UIKit ProgressView inside riding mode's night-vision
+        // shader draws as SwiftUI's yellow placeholder.
+        XCTAssertFalse(try source("LockBar.swift").contains("ProgressView("))
     }
 
     // MARK: A15 no scroll bar
