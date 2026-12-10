@@ -87,7 +87,7 @@ final class HomeFollowupsTests: XCTestCase {
     func testEachRenderSceneMatchesOnce() {
         #if DEBUG
         let names = ["rides-all", "ride-detail", "ride-graph", "ride-compare", "rides-empty", "rides-three", "rides-recording", "rides-loading",
-                     "home-recording", "home-undo", "home-just-back", "dashboard", "stale", "charging-mid", "home-edit", "home-due", "home-charging-76",
+                     "home-recording", "home-undo", "home-undo-kept", "riding-undo-kept", "home-just-back", "dashboard", "stale", "charging-mid", "home-edit", "home-due", "home-charging-76",
                      "settings", "service", "maintenance", "battery", "lock-locked", "controls", "page@controls.assists"]
         for name in names {
             XCTAssertEqual(AreaRegistry.shared.scenes.filter { $0.matches(name) }.count, 1, name)
