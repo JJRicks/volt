@@ -70,11 +70,15 @@ final class RideFastRecordingAppTests: XCTestCase {
         XCTAssertEqual(clears, 3, "it drops what the link holds instead")
         XCTAssertEqual(rides.stop(), .stopped)
         rides.drain(); waitMain()
-        let journal = try XCTUnwrap(try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("rides"), includingPropertiesForKeys: nil)
-            .first { $0.pathExtension == "csv" })
+        // A ride this short is held for Undo (rides-held), its journal as written: look for it anywhere under the root.
+        let found = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+        let journal = try XCTUnwrap(found.first { $0.pathExtension == "csv" && !$0.lastPathComponent.contains("-phone") })
         let lines = String(decoding: try Data(contentsOf: journal), as: UTF8.self).split(separator: "\n").map(String.init)
         let events = lines.dropFirst().map { $0.split(separator: ",", omittingEmptySubsequences: false)[1] }
-        XCTAssertEqual(events.filter { $0 == "FAST" }.count, 5 * 3, "a speed and a voltage/current pair after each frame")
+        // A speed and a voltage/current pair after each frame but the first: its samples landed before the ride's first
+        // frame, which no FAST row may precede (the segment-start rule; no sample from before the ride).
+        XCTAssertEqual(events.filter { $0 == "FAST" }.count, 4 * 3, "a speed and a voltage/current pair after frames 2 to 5")
+        XCTAssertEqual(events.firstIndex(of: "FAST").map { events[..<$0].filter { $0 == "COMMIT" }.count }, 2, "none after the first frame")
         // Every FAST row follows a COMMIT or another FAST row; none after a GAP, HEARTBEAT or STOP.
         for (i, e) in events.enumerated() where e == "FAST" { XCTAssertTrue(events[i - 1] == "COMMIT" || events[i - 1] == "FAST", "row \(i)") }
         XCTAssertEqual(events.last, "STOP")
