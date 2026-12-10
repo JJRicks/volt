@@ -264,25 +264,4 @@ final class WordingParityTests: XCTestCase {
                        "Connecting to Commuter. Last known lock state: locked. Reconnect to verify.")
         XCTAssertEqual(bar(.unknown).offlineSpoken(compact: false, connectingTo: ""), "Connecting to your scooter. Lock state unverified")
     }
-
-    /// A tap another screen's queue holds (Home's, under riding mode) reads Updating… on the held side with the confirmed
-    /// state for VoiceOver, and this bar's own tap is kept: a tap here asks exactly what it asked before.
-    func testAHeldTapFromAnotherQueueShowsWaitingAndKeepsTheTap() {
-        let idle = ControlPanel.LockBar(state: .unlocked, live: true, pending: false, pendingLocks: nil, target: true, note: "n",
-                                        confirmations: 3)
-        let held = idle.showingHeld(true)
-        XCTAssertTrue(held.pending)
-        XCTAssertEqual(held.pendingLocks, true)
-        XCTAssertEqual(held.target, true, "the bar's own tap is unchanged (display only)")
-        XCTAssertEqual(held.word, ControlsText.lockUpdating)
-        XCTAssertEqual(held.accessibilityLabel, ControlsText.lockSwitchUnlocked, "VoiceOver keeps the confirmed state")
-        XCTAssertNil(held.accessibilityHint)
-        XCTAssertEqual(held.state, .unlocked)
-        XCTAssertEqual(held.note, "n")
-        XCTAssertEqual(held.confirmations, 3)
-        XCTAssertEqual(idle.showingHeld(nil), idle, "nothing held: unchanged")
-        let inFlight = ControlPanel.LockBar(state: .locked, live: true, pending: true, pendingLocks: false, target: nil, note: nil,
-                                            confirmations: 0)
-        XCTAssertEqual(inFlight.showingHeld(true), inFlight, "a change already waiting here wins")
-    }
 }

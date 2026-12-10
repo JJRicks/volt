@@ -358,8 +358,9 @@ final class RidingHonestyTests: XCTestCase {
     }
 
     /// F1: a Home tap Home's queue still holds (behind another write) reads Updating… on riding mode's lock too, in the
-    /// confirmed state's colours, with VoiceOver's confirmed state, and riding mode's own tap is what main asks (display
-    /// only). Once the other write settles Home's tap goes out once, and the readback brings the new word.
+    /// confirmed state's colours, with VoiceOver's confirmed state, and a tap here would ask for the confirmed side (it
+    /// takes Home's tap back: #1066 F05). Left alone, Home's tap goes out once when the other write settles, and the
+    /// readback brings the new word.
     func testAHomeTapStillHeldReadsUpdatingInRidingMode() throws {
         pick(RidingLayout.FOCUS)
         connect()
@@ -381,7 +382,7 @@ final class RidingHonestyTests: XCTestCase {
         XCTAssertEqual(word(bar), ControlsText.lockUpdating)
         XCTAssertEqual(looksLocked(bar), was == .locked, "the confirmed state's colours")
         XCTAssertEqual(bar.accessibilityLabel, confirmed.accessibilityLabel, "VoiceOver keeps the confirmed state")
-        XCTAssertEqual(bar.target, confirmed.target, "riding mode's own tap asks what it asks on main")
+        XCTAssertEqual(bar.target, was == .locked, "a tap here asks for the confirmed side, as Home's bar does")
         XCTAssertFalse(m.lockQueue.waiting, "nothing put in riding mode's queue")
         for _ in 0..<40 where lockFrames().isEmpty || c.controls.lock.pending { clock.advance(250); settle() }
         XCTAssertEqual(lockFrames().count, 1, "Home's tap goes out once")
@@ -415,8 +416,104 @@ final class RidingHonestyTests: XCTestCase {
         settle()
         let words = TextCatalog.string("ble_lock_not_ready")
         XCTAssertEqual(c.homeLockNote, words, "put back")
-        XCTAssertEqual(app.rides.message?.text, words, "Home's words float over riding mode")
+        let floated = try XCTUnwrap(app.rides.message)
+        XCTAssertEqual(floated.text, words, "Home's words float over riding mode")
+        settle()
+        XCTAssertEqual(app.rides.message?.serial, floated.serial, "once, with riding mode's lock drawn too")
         XCTAssertFalse(RidingLock.bar(m, c).pending, "and the bar is the confirmed one again")
+        XCTAssertEqual(lockFrames().count, 0, "nothing sent")
+    }
+
+    // MARK: #1066 follow-ups (F01, F04, F05)
+
+    /// #1066 F05: while Home's queue holds a tap (Unlock or Lock, behind another write), riding mode's lock shows it
+    /// waiting, and a tap there takes it back, as Home's own second tap does (Android's one queue): the bar is the
+    /// confirmed one again at once, riding mode's queue holds nothing, and no lock frame goes out, then or after the other
+    /// write settles and Home's hold would have run out.
+    func testARidingTapTakesHomesHeldTapBack() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        defer { m.close() }
+        stop(m)
+        let c = try XCTUnwrap(app.connection)
+        let confirmed = c.controls.lock
+        let was = confirmed.state
+        XCTAssertTrue(was == .locked || was == .unlocked)
+        try XCTUnwrap(transport.scooter).writeDelayMs = 1_000
+        try otherWriteInFlight(c)
+        c.homeLockTap(was != .locked)
+        XCTAssertTrue(c.homeLockQueue.waiting, "Home's tap held behind the other write")
+        let held = RidingLock.bar(m, c)
+        XCTAssertTrue(held.pending, "riding mode shows it waiting")
+        // The tap as riding mode's switch makes it (LockBarView.tapped: LockBarGesture.tap).
+        m.lockTap(try XCTUnwrap(LockBarGesture.tap(held), "a tap here does something"))
+        XCTAssertFalse(c.homeLockQueue.waiting, "Home's held tap is taken back")
+        XCTAssertFalse(m.lockQueue.waiting, "and nothing waits in riding mode's queue")
+        let back = RidingLock.bar(m, c)
+        XCTAssertFalse(back.pending)
+        XCTAssertEqual(back.state, was)
+        XCTAssertEqual(word(back), was == .locked ? ControlsText.lockLocked : ControlsText.lockUnlocked, "the confirmed word at once")
+        XCTAssertEqual(word(c.homeLockBar), word(back), "Home's bar too")
+        for _ in 0..<32 { clock.advance(250); settle() }
+        XCTAssertEqual(lockFrames().count, 0, "a take-back sends nothing")
+        XCTAssertEqual(c.controls.lock.state, was)
+        XCTAssertFalse(RidingLock.bar(m, c).pending)
+    }
+
+    /// #1066 F05's other row: with nothing held on Home, a riding tap is riding mode's own as on main: one lock frame, Home's
+    /// queue untouched; and a Home tap with nothing held sends one frame at once, as on main.
+    func testARidingTapWithNothingHeldSendsOneFrame() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        defer { m.close() }
+        stop(m)
+        let c = try XCTUnwrap(app.connection)
+        let was = c.controls.lock.state
+        XCTAssertTrue(was == .locked || was == .unlocked)
+        XCTAssertFalse(c.homeLockQueue.waiting)
+        let bar = RidingLock.bar(m, c)
+        XCTAssertFalse(bar.pending)
+        m.lockTap(try XCTUnwrap(LockBarGesture.tap(bar)))
+        XCTAssertFalse(c.homeLockQueue.waiting, "Home's queue untouched")
+        for _ in 0..<40 where lockFrames().isEmpty || c.controls.lock.pending { clock.advance(250); settle() }
+        XCTAssertEqual(lockFrames().count, 1, "one riding tap, one lock frame")
+        XCTAssertEqual(c.controls.lock.state, was == .locked ? .unlocked : .locked, "confirmed")
+        // From Home, nothing held: one frame.
+        clock.advance(4_000)
+        settle()
+        c.homeLockTap(was == .locked)
+        for _ in 0..<20 where lockFrames().count < 2 { clock.advance(100); settle() }
+        XCTAssertEqual(lockFrames().count, 2, "one Home tap, one more frame")
+        for _ in 0..<40 where c.controls.lock.pending { clock.advance(250); settle() }
+        XCTAssertEqual(lockFrames().count, 2)
+        XCTAssertEqual(c.controls.lock.state, was)
+    }
+
+    /// #1066 F04 and F01: a Home tap still held when riding mode opens (before any motion report, so riding mode's lock
+    /// isn't drawn) floats no older note on entry (Home's bar shows none while it waits), and its put-back words float
+    /// when its hold runs out, once, with no lock view in the tree.
+    @MainActor func testAHomeHoldPutBackBeforeTheLockShowsStillFloats() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let c = try XCTUnwrap(app.connection)
+        c.homeLockTap(c.controls.lock.state != .locked)
+        XCTAssertTrue(c.homeLockQueue.waiting, "held: no motion report yet")
+        XCTAssertNil(c.homeShownLockNote, "nothing to float while Home's tap waits")
+        app.rides.withdrawMessage(app.rides.message?.text ?? "")
+        let m = open()
+        defer { m.close() }
+        XCTAssertFalse(m.snapshot.stoppedShown, "riding mode's lock isn't drawn")
+        XCTAssertNil(app.rides.message, "nothing floats on entry")
+        clock.advance(LockTapQueue.holdMs + 200)
+        settle()
+        let words = TextCatalog.string("ble_lock_not_ready")
+        XCTAssertEqual(c.homeLockNote, words, "put back")
+        let floated = try XCTUnwrap(app.rides.message, "its words float")
+        XCTAssertEqual(floated.text, words)
+        settle()
+        XCTAssertEqual(app.rides.message?.serial, floated.serial, "once")
         XCTAssertEqual(lockFrames().count, 0, "nothing sent")
     }
 

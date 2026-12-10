@@ -93,7 +93,7 @@ final class HomeLockHonestyTests: XCTestCase {
         XCTAssertEqual(bar.pendingLocks, false)
         XCTAssertEqual(bar.accessibilityLabel, ControlsText.lockSwitchLocked)
         XCTAssertTrue(c.homeLockBar.pending, "the quick action's spinner")
-        XCTAssertEqual(c.homeLockBar.word, ControlsText.lockUpdating, "and its spoken state")
+        XCTAssertEqual(c.homeLockBar.word, ControlsText.lockUpdating)
         XCTAssertEqual(SettingTileWords.lock(c.homeLockBar), updatingTile)
         XCTAssertFalse(c.controls.lock.pending, "the scooter's bar: nothing sent yet, taps elsewhere unchanged")
         for _ in 0..<6 { clock.advance(500) }
@@ -174,6 +174,107 @@ final class HomeLockHonestyTests: XCTestCase {
             XCTAssertNotEqual(bar.word, ControlsText.lockUnlocked)
             XCTAssertNotEqual(bar.word, ControlsText.lockUpdating)
             XCTAssertEqual(lockFrames(c), 0)
+        }
+    }
+
+    // MARK: #1066 follow-ups (F01, F02, F03)
+
+    private func lockItem(_ c: ScooterConnection) throws -> CleanQuickItem {
+        let entry = try XCTUnwrap(QuickAccessActions.find("feature:lock"))
+        return CleanHomeQuickLogic.item("feature:lock", entry, connection: c, recording: false)
+    }
+
+    /// #1066 F02: while a lock change waits (a tap Home's queue holds, then the same tap sent and waiting for its readback),
+    /// the Clean quick action and the Widgets Setting tile tell VoiceOver the confirmed state, then Updating, as the lock
+    /// switch does; the tile still draws Updating…. Once confirmed, the new state alone.
+    func testTheLockShortcutsSpeakTheConfirmedStateThenUpdating() throws {
+        let (c, clock) = simulation()
+        XCTAssertEqual(c.controls.lock.state, .locked)
+        XCTAssertEqual(try lockItem(c).spokenState, L.locked, "idle: the state")
+        XCTAssertEqual(SettingTile.spokenValue(SettingTile.lockLook(c.homeLockBar)), L.locked)
+        guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
+        c.homeLockTap(false)
+        XCTAssertTrue(c.homeLockQueue.waiting, "held")
+        XCTAssertEqual(try lockItem(c).spokenState, "Locked, Updating", "the quick action: the confirmed state, then Updating")
+        XCTAssertTrue(try lockItem(c).pending)
+        let tile = SettingTile.lockLook(c.homeLockBar)
+        XCTAssertEqual(tile.value, updatingTile, "the tile draws Updating…")
+        XCTAssertEqual(SettingTile.spokenValue(tile), "Locked, Updating", "and says the confirmed state, then Updating")
+        // Sent, waiting for its readback.
+        for _ in 0..<20 where lockFrames(c) == 0 { clock.advance(250) }
+        XCTAssertEqual(lockFrames(c), 1)
+        if c.controls.lock.pending {
+            XCTAssertEqual(try lockItem(c).spokenState, "Locked, Updating")
+            XCTAssertEqual(SettingTile.spokenValue(SettingTile.lockLook(c.homeLockBar)), "Locked, Updating")
+        }
+        for _ in 0..<20 where c.controls.lock.pending { clock.advance(250) }
+        XCTAssertEqual(c.controls.lock.state, .unlocked)
+        XCTAssertEqual(try lockItem(c).spokenState, L.unlocked, "confirmed: the new state alone")
+        XCTAssertEqual(SettingTile.spokenValue(SettingTile.lockLook(c.homeLockBar)), L.unlocked)
+        XCTAssertEqual(lockFrames(c), 1)
+    }
+
+    /// #1066 F01: the lock note riding mode would float (homeShownLockNote) is none while Home's queue holds a tap, as
+    /// Home's own bar shows none then; the bar's note comes back once nothing waits.
+    func testNoLockNoteIsShownWhileHomesQueueHolds() throws {
+        let (c, clock) = simulation()
+        let scooter = try XCTUnwrap(c.simulationScene?.scooter)
+        scooter.refusesChanges = 1
+        c.lock(false)
+        for _ in 0..<20 where c.controls.lock.pending { clock.advance(250) }
+        let note = try XCTUnwrap(c.controls.lock.note, "refused: the bar's note")
+        XCTAssertEqual(c.homeShownLockNote?.words, note)
+        scooter.refusesChanges = nil
+        scooter.acknowledgesChanges = false
+        guard case .sent = c.change("charge_limit", to: 90) else { return XCTFail("charge limit refused") }
+        XCTAssertEqual(c.controls.lock.note, note, "the bar's note still there")
+        c.homeLockTap(false)
+        XCTAssertTrue(c.homeLockQueue.waiting, "held behind the other write")
+        XCTAssertNil(DashboardState(c).lockBar.note, "Home's bar shows no note while its tap waits")
+        XCTAssertNil(c.homeShownLockNote, "so none is shown to riding mode either")
+        c.homeLockTap(true)
+        XCTAssertFalse(c.homeLockQueue.waiting, "taken back")
+        XCTAssertEqual(c.homeShownLockNote?.words, c.controls.lock.note, "nothing waits: the bar's note again")
+        XCTAssertEqual(lockFrames(c), 1, "only the refused change")
+    }
+
+    /// #1066 F03: a waiting quick action's spinner is white on an on-state circle (the accent fill, which the accent text
+    /// colour matches in the light theme), the accent text colour on every other circle.
+    func testTheQuickActionSpinnerShowsOnAnOnCircle() {
+        func rgba(_ color: Color, _ style: UIUserInterfaceStyle) -> [CGFloat] {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: style)).getRed(&r, green: &g, blue: &b, alpha: &a)
+            return [r, g, b, a].map { ($0 * 255).rounded() }
+        }
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            XCTAssertEqual(rgba(CleanQuickActions.spinnerTint(on: true), style), [255, 255, 255, 255], "white on the on-state circle")
+            XCTAssertNotEqual(rgba(CleanQuickActions.spinnerTint(on: true), style), rgba(VoltPalette.accent, style))
+            XCTAssertEqual(rgba(CleanQuickActions.spinnerTint(on: false), style), rgba(VoltPalette.accentText, style), "as before elsewhere")
+        }
+        XCTAssertEqual(rgba(VoltPalette.accentText, .light), rgba(VoltPalette.accent, .light),
+                       "why: in light the old tint was the on-state fill itself")
+    }
+
+    /// #1066 F03 renders: quick actions waiting (the spinner) on on-state circles (Lock locked, Cruise on) and off-state ones
+    /// (Lock unlocked, Lights), dark and light. hl-quick-pending-<scheme>.png
+    @MainActor func testTheQuickActionSpinnerRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["RENDER_DIR"] else { throw XCTSkip("RENDER_DIR not set") }
+        let out = URL(fileURLWithPath: dir)
+        let catalog = QuickAccessActions.catalog()
+        func entry(_ key: String) throws -> QuickAccessActions.Entry { try XCTUnwrap(catalog.first { $0.featureKey == key }, key) }
+        let on = QuickActionLayout.State(look: .on, dimmed: false, open: false)
+        let off = QuickActionLayout.State(look: .off, dimmed: false, open: false)
+        let items = [
+            CleanQuickItem(id: "lock-on", entry: try entry("lock"), state: QuickActionLayout.lock(1, live: true), pending: true, spokenState: nil),
+            CleanQuickItem(id: "cruise-on", entry: try entry("cruise_control"), state: on, pending: true, spokenState: nil),
+            CleanQuickItem(id: "lock-off", entry: try entry("lock"), state: QuickActionLayout.lock(0, live: true), pending: true, spokenState: nil),
+            CleanQuickItem(id: "light-off", entry: try XCTUnwrap(catalog.first { $0.id == "lights" }), state: off, pending: true, spokenState: nil),
+        ]
+        for scheme in [ColorScheme.dark, .light] {
+            let view = CleanQuickActions(items: items, tap: { _ in }).padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(VoltPalette.background)
+            try write(draw(view, width: 375, height: 140, scheme: scheme, type: .large), out,
+                      "hl-quick-pending-\(scheme == .dark ? "dark" : "light")")
         }
     }
 

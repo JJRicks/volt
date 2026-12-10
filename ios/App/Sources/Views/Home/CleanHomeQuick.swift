@@ -156,13 +156,13 @@ enum CleanHomeQuickLogic {
             return CleanQuickItem(id: id, entry: entry, state: nil, pending: false, spokenState: words, dimmed: learnedRange == nil)
         }
         if entry.featureKey == "lock" {
-            // The confirmed state, with the spinner and Updating… while a change waits, a tap Home's queue holds included
-            // (LockWaitLook: never the asked side's state before the scooter confirms). Display only: the tap reads the
-            // scooter's bar as before (perform).
+            // The confirmed state, with the spinner while a change waits, a tap Home's queue holds included (LockWaitLook:
+            // never the asked side's state before the scooter confirms), and VoiceOver the confirmed state then Updating,
+            // as the lock switch (#1066 F02). Display only: the tap reads the scooter's bar as before (perform).
             let bar = connection.homeLockBar
             let value: Int? = bar.state == .locked ? 1 : bar.state == .unlocked ? 0 : nil
             return CleanQuickItem(id: id, entry: entry, state: QuickActionLayout.lock(value, live: bar.live), pending: bar.pending,
-                                  spokenState: bar.word)
+                                  spokenState: SettingTileWords.lockWaitingSpoken(bar) ?? bar.word)
         }
         if entry.featureKey == "proximity_key" {
             return proximityItem(id, entry, connection.security, fresh: fresh)
