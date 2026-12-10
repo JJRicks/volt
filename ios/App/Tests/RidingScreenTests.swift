@@ -75,6 +75,11 @@ final class RidingScreenTests: XCTestCase {
         // GPS route off: the record disc starts as Home's Record does (startFromTap), and this simulator's location
         // question would otherwise wait for an answer no test gives.
         settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+        // Faster live readings off: these rides are the scooter's pushes; FasterReadingsAppTests has the 0x71 reads, with a
+        // double that answers them as an Ultra X. On (the default while Volt is in front), this double's pushes never
+        // reached the speed, so the stopped controls never showed when this class ran on its own. The full suite passed
+        // only because a NotificationsTests tap had sent Volt to the background, where these reads stop (TestRunGuard).
+        settings.set(false, forKey: PrefsRegistry.App.fasterLiveReadings.name)
         // The record disc asks for notifications from its tap: a stand-in center, never the simulator's real prompt.
         AppModel.makeNoticeCenter = { FakeNoticeCenter() }
         clock = ManualScheduler()
