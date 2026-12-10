@@ -51,9 +51,11 @@ public final class RestoreProgressTest {
             comparisonCountsAfter(root, complete);
             copyCountsAsItWrites(root);
             savingUntilCommit(root, complete);
+            phoneRidesReadUnderRidesStep(root, complete);
+            rewritesDigest(root);
             System.out.println("RestoreProgressTest: " + checks + " checks passed (bar rules, threads, byte counts, lock-free reader, "
                     + "steps of opening, review and restore, side-by-side checks, staged replay, remapping, failed safety copy, failed unpack, "
-                    + "older backup and ride file unpacking, comparison count, safety copy count, Saving until the commit)");
+                    + "older backup and ride file unpacking, comparison count, safety copy count, Saving until the commit, this phone's rides read under Rides, a rewrite's digest)");
         } finally { AppDataArchive.deleteTree(root); }
     }
 
@@ -351,6 +353,81 @@ public final class RestoreProgressTest {
         BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, toC);
         check(digest(journal).equals(first), "mapped again: the same bytes as the first time");
         BackupArchive.discard(phone, prepared);
+    }
+    /**
+     * A merge that moves nothing: the Rides step (its words and count) starts before this phone's own rides are read, so
+     * that read never runs under no words (#1042 r1 F02's twin). Shown where the read stops: this phone's rides can't be
+     * listed. Skipped where any folder can be read (root).
+     */
+    private static void phoneRidesReadUnderRidesStep(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "read-under-rides"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, BackupArchive.SKIP); chosen.put(B, B);
+        File rides = new File(phone.files(), "rides");
+        check(rides.setReadable(false, false) && rides.setExecutable(false, false), "fixture: this phone's rides folder locked");
+        try {
+            if (rides.list() != null) { System.out.println("RestoreProgressTest: this user reads any folder (root); the Rides step's read check is skipped"); return; }
+            RestoreProgress p = new RestoreProgress(); phone.progress = p;
+            IOException refused = null;
+            try { BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen); } catch (IOException e) { refused = e; }
+            check(refused != null && "Saved recordings cannot be read.".equals(refused.getMessage()), "this phone's rides can't be read: " + refused);
+            RestoreProgress.Now now = p.now();
+            check(now.step == RIDES && now.total == prepared.rides.size() && now.done == 0, "the read runs under the Rides step's words, with its count: " + now.step + " " + now.done + "/" + now.total);
+        } finally { rides.setReadable(true, true); rides.setExecutable(true, true); phone.progress = RestoreProgress.NONE; }
+        BackupArchive.discard(phone, prepared);
+    }
+    /**
+     * A ride this phone has is compared by the digest its journal would have once written for another scooter (#1042 r1
+     * F03, Android's port): for every kind of journal staging accepts, that digest is the written journal's (one with no
+     * START is refused by both). A rewrite says it can be undone only when writing it back for the journal's own scooter
+     * gives its bytes again. Journals staging refuses (unfinished, cut, not a journal) never reach either.
+     */
+    private static void rewritesDigest(File root) throws Exception {
+        File folder = new File(root, "rewrites-digest"); AppDataArchive.mkdir(folder);
+        String own = "a0000000-0000-4000-8000-00000000000a", other = C;
+        String header = "schema_version,event,recorded_utc,wall_ms,monotonic_ms,frame,key,numeric,text,unit,source_command,sensor_updated_monotonic_ms,sensor_age_ms,current_direction,details\n";
+        String start = "1,START,2026-02-02T12:00:00.000Z,1770000000000,100,," + own + ",,\"Ride, \"\"one\"\" \u00e9\ud83d\ude00\",,,,,POSITIVE_IS_DRAW,time_zone=GMT\n";
+        String frame = "1,BEGIN,x,1770000001000,1100,1,,90,,,,,,,\n1,SENSOR,x,1770000001000,1100,1,speed_kmh,12.5,12.5 km/h,,114,600,500,,\n1,COMMIT,x,1770000001000,1100,1,,90,,,,,,,\n";
+        String stop = "1,STOP,2026-02-02T12:30:00.000Z,1770000002000,2100,,,,,,,,,,\n";
+        String whole = header + start + frame + stop;
+        ByteArrayOutputStream bad = new ByteArrayOutputStream();
+        bad.write((header + start + "1,SENSOR,x,1770000001000,1100,1,k,").getBytes(StandardCharsets.UTF_8)); bad.write(0xff); bad.write((",1,,,,,,\n" + stop).getBytes(StandardCharsets.UTF_8));
+        Object[][] cases = {
+            {"as Volt writes it", whole.getBytes(StandardCharsets.UTF_8), true},
+            {"crlf", whole.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8), false},
+            {"a field quoted that needn't be", whole.replace(",speed_kmh,", ",\"speed_kmh\",").getBytes(StandardCharsets.UTF_8), false},
+            {"no line feed at the end", whole.substring(0, whole.length() - 1).getBytes(StandardCharsets.UTF_8), false},
+            {"unfinished", (header + start + frame).getBytes(StandardCharsets.UTF_8), false},
+            {"late start", (header + "2,NOTE,,0,0,,,,,,,,,,\n" + start + frame + stop).getBytes(StandardCharsets.UTF_8), true},
+            {"not UTF-8", bad.toByteArray(), false},
+            {"no start", (header + frame + stop).getBytes(StandardCharsets.UTF_8), false},
+            {"not a journal", "not a journal\n".getBytes(StandardCharsets.UTF_8), false},
+        };
+        int compared = 0, undone = 0;
+        for (int i = 0; i < cases.length; i++) {
+            String label = (String) cases[i][0]; byte[] bytes = (byte[]) cases[i][1]; boolean reversible = (Boolean) cases[i][2];
+            File file = new File(folder, String.format(Locale.ROOT, "d0000000-0000-4000-8000-0000000000%02x.csv", i));
+            File copy = new File(folder, String.format(Locale.ROOT, "e0000000-0000-4000-8000-0000000000%02x.csv", i));
+            Files.write(file.toPath(), bytes);
+            if (label.equals("no line feed at the end") || label.equals("unfinished") || label.equals("not a journal")) {
+                rejects(() -> RideStore.inspectStaged(file), label + ": staging lists it as unreadable");
+                continue;
+            }
+            boolean said = false; String written = "ok", worked = "ok"; RideStore.Digest digest = null;
+            try { said = RideStore.reassignJournal(file, copy, other, own); } catch (IOException e) { written = e.getClass().getSimpleName(); }
+            try { digest = RideStore.reassignedDigest(file, other); } catch (IOException e) { worked = e.getClass().getSimpleName(); }
+            check(worked.equals(written), label + ": the digest is refused where the rewrite is: " + worked + " / " + written);
+            if (!written.equals("ok")) continue;
+            compared++;
+            check(digest.matches(copy.length(), RideArchive.digest(copy)), label + ": the digest is the written journal's");
+            check(said == reversible, label + ": can be undone " + said);
+            // The quick check a review makes before it writes (#1054 r1 F04) agrees with the rewrite's own.
+            check(RideStore.canonical(file) == said, label + ": the bytes alone say the same: " + RideStore.canonical(file));
+            check(!RideStore.reassignJournal(file, new File(folder, "f0000000-0000-4000-8000-000000000000.csv"), other, other), label + ": its START names another scooter");
+            RideStore.reassignJournal(copy, own);
+            if (said) { undone++; check(Arrays.equals(Files.readAllBytes(copy.toPath()), bytes), label + ": written back, its own bytes"); }
+        }
+        check(compared == 5 && undone == 2, "five journals rewritten (two can be undone): " + compared + "/" + undone);
     }
     private static String digest(File file) throws IOException { return Base64.getEncoder().encodeToString(RideArchive.digest(file)); }
 
