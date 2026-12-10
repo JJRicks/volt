@@ -110,22 +110,25 @@ public enum RideArchive {
     /// App Review's simulated ride records the phone's real GPS, and must never reach a real scooter's history,
     /// Android's included). A journal whose START can't be read isn't one (it travels, and its restore judges it).
     /// Only each journal's head is read (journalHead: the header and the START RideLibrary.start writes with it), never
-    /// the journal: collect runs this for Back up's counts and every restore pick (council #1028 r3 F05).
+    /// the journal: collect runs this for Back up's counts and every restore pick (council #1028 r3 F05). A head with no
+    /// complete START (one longer than the head: crafted files only) falls back to the bounded read before r3
+    /// (BackupArchive.rideStart, 256 KB), so an outsized START never lets a simulated ride travel (#1028 r4).
     static func simulatedRides(_ files: URL) -> Set<String> {
         let folder = files.appendingPathComponent("rides")
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
         var ids = Set<String>()
         for name in names where name.hasSuffix(".csv") {
             let file = folder.appendingPathComponent(name)
-            guard BackupFiles.isFile(file), let head = journalHead(file),
-                  let start = RideJournal.start(String(decoding: head, as: UTF8.self)), RideStore.simulated(start.scooterId) else { continue }
+            guard BackupFiles.isFile(file), let head = journalHead(file) else { continue }
+            let start: RideJournal.Start? = RideJournal.start(String(decoding: head, as: UTF8.self)) ?? BackupArchive.rideStart(file)
+            guard let start, RideStore.simulated(start.scooterId) else { continue }
             ids.insert(String(name.dropLast(4)))
         }
         return ids
     }
-    /// How much of a journal simulatedRides reads: the header (228 bytes) and a START row (a simulated ride's is about
-    /// 200 bytes: its key, clocks, label and time zone). A START cut off by this limit reads as no START (a record needs
-    /// its line feed), so a real ride with an outsized label still travels.
+    /// How much of a journal simulatedRides reads first: the header (228 bytes) and a START row (a simulated ride's is
+    /// about 200 bytes: its key, clocks, label and time zone). A START cut off by this limit reads as no START here (a
+    /// record needs its line feed), and the bounded read decides.
     static let journalHeadBytes = 4096
     /// The first journalHeadBytes of a journal, or nil when it can't be read.
     static func journalHead(_ file: URL) -> [UInt8]? { try? ByteSource(file: file).readUpTo(journalHeadBytes) }
@@ -134,68 +137,91 @@ public enum RideArchive {
     static func inspectJournal(_ file: URL) throws -> RideStore.Summary {
         let name = file.lastPathComponent
         let id = String(decoding: Array(name.utf16).dropLast(4), as: UTF16.self)
-        guard BackupFiles.isFile(file), let replayed = try? RideJournal.replay(file: file, id: id), replayed.stopped else {
-            throw BackupError.io("The backup contains an unfinished or unreadable ride.")
-        }
+        guard BackupFiles.isFile(file), let replayed = try? RideJournal.replay(file: file, id: id), replayed.stopped else { throw unfinishedRide() }
         return RideStore.Summary(replayed)
     }
+
+    /// inspectJournal for the restore's own checks (2.0.9; Android's RideStore.inspectStaged): the same replay, read as
+    /// bytes (RideJournal.replayStaged), on any thread; a journal that isn't valid UTF-8 is replayed the usual way.
+    static func inspectStaged(_ file: URL) throws -> RideStore.Summary {
+        let id = String(decoding: Array(file.lastPathComponent.utf16).dropLast(4), as: UTF16.self)
+        var replayed: RideStore.Accumulator?
+        if BackupFiles.isFile(file) {
+            do { replayed = try RideJournal.replayStaged(file: file, id: id) }
+            catch RideJournal.StagedRead.notUTF8 { replayed = try? RideJournal.replay(file: file, id: id) }
+            catch { replayed = nil }
+        }
+        guard let replayed, replayed.stopped else { throw unfinishedRide() }
+        return RideStore.Summary(replayed)
+    }
+    /// Java's plain IOException for a ride no replay finishes.
+    private static func unfinishedRide() -> BackupError { BackupError.io("The backup contains an unfinished or unreadable ride.") }
 
     static let journalHeader = "schema_version,event,recorded_utc,wall_ms,monotonic_ms,frame,key,numeric,text,unit,source_command,sensor_updated_monotonic_ms,sensor_age_ms,current_direction,details"
     static let motionHeader = "monotonic_ms,raw_x_mps2,raw_y_mps2,raw_z_mps2,linear_x_mps2,linear_y_mps2,linear_z_mps2,earth_east_mps2,earth_north_mps2,earth_up_mps2,rotation_x,rotation_y,rotation_z,rotation_w,accuracy"
     static let phoneHeader = "event,wall_ms,monotonic_ms,a,b,c,d,e,f,g,h,i,j"
 
     /// RideArchive.validateText: strict UTF-8, the expected header, bounded records, complete last line; a phone
-    /// sidecar's every record well formed. Streams the file in 64 KiB blocks.
+    /// sidecar's every record well formed. Streams the file in 64 KiB blocks, one byte at a time without a string per
+    /// character (2.0.9: Android's PlainReader; the per-character strings made this the slowest pass of a restore). The
+    /// first problem in the file's order is the one reported, as before.
     static func validateText(_ file: URL, scooter: Bool, motion: Bool) throws {
         guard BackupFiles.isFile(file) else { throw BackupError("backup_engine_unexpected_recording_file") }
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
         guard size <= MAX_FILE_BYTES else { throw BackupError("backup_engine_ride_file_too_large") }
         let source = try ByteSource(file: file)
         var decoder = StrictUTF8()
-        var first: [UInt16] = [], phoneRecord: [UInt16] = []
-        var count = 0, header = true, quoted = false, afterQuote = false, rows: Int64 = 0
-        let limit = scooter ? 65536 : 4096
-        var failure: BackupError?
-        func take(_ c: UInt16) throws {
-            count += 1
-            if count > limit { throw BackupError("backup_engine_ride_record_too_large") }
-            if header { first.append(c) } else if !scooter { phoneRecord.append(c) }
-            if scooter && c == 0x22 {
-                if quoted { quoted = false; afterQuote = true } else if afterQuote { quoted = true; afterQuote = false } else { quoted = true }
-            } else {
-                afterQuote = false
-                if c == 0x0a && !quoted {
-                    rows += 1; count = 0
-                    if header {
-                        header = false
-                        let prefix = scooter ? journalHeader : motion ? motionHeader : phoneHeader
-                        guard JavaText.trim(String(decoding: first, as: UTF16.self)) == prefix else { throw BackupError("backup_engine_unsupported_ride_journal_format") }
-                    } else if !scooter {
-                        try validatePhoneRecord(JavaText.trim(String(decoding: phoneRecord, as: UTF16.self)), motion: motion)
-                        phoneRecord.removeAll(keepingCapacity: true)
-                    }
-                }
-            }
-        }
+        var check = TextCheck(scooter: scooter, motion: motion)
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 65536, alignment: 1)
         defer { buffer.deallocate() }
         while true {
             let n = try source.read(buffer)
             if n == 0 { break }
             for b in UnsafeRawBufferPointer(rebasing: buffer[0..<n]) {
-                let ok = decoder.feed(b) { scalar in
-                    guard failure == nil else { return }
-                    do { for unit in String(scalar).utf16 { try take(unit) } } catch { failure = error as? BackupError }
-                }
+                if b < 0x80 && decoder.idle { try check.take(UInt16(b)); continue }
+                var scalar: UInt32 = 0, emitted = false
                 // Java's InputStreamReader reports a malformed sequence as a MalformedInputException.
-                if !ok { throw BackupError(java: "MalformedInputException", "Input length = 1") }
-                if let failure { throw failure }
+                guard decoder.feed(b, { scalar = $0.value; emitted = true }) else { throw BackupError(java: "MalformedInputException", "Input length = 1") }
+                guard emitted else { continue }
+                if scalar < 0x10000 { try check.take(UInt16(scalar)) } else {
+                    // Two UTF-16 units, as Java's reader counts them.
+                    let v = scalar - 0x10000
+                    try check.take(UInt16(0xD800 + (v >> 10)))
+                    try check.take(UInt16(0xDC00 + (v & 0x3FF)))
+                }
             }
         }
         if !decoder.idle { throw BackupError(java: "MalformedInputException", "Input length = 1") }
-        if header || count != 0 || quoted || rows < 1 { throw BackupError("backup_engine_incomplete_ride_record_was") }
+        if check.header || check.count != 0 || check.quoted || check.rows < 1 { throw BackupError("backup_engine_incomplete_ride_record_was") }
     }
-    private static func validatePhoneRecord(_ line: String, motion: Bool) throws {
+    /// validateText's state, one UTF-16 unit at a time.
+    private struct TextCheck {
+        let scooter: Bool, motion: Bool, limit: Int
+        var first: [UInt16] = [], phoneRecord: [UInt16] = []
+        var count = 0, header = true, quoted = false, afterQuote = false, rows: Int64 = 0
+        init(scooter: Bool, motion: Bool) { self.scooter = scooter; self.motion = motion; limit = scooter ? 65536 : 4096 }
+        mutating func take(_ c: UInt16) throws {
+            count += 1
+            if count > limit { throw BackupError("backup_engine_ride_record_too_large") }
+            if header { first.append(c) } else if !scooter { phoneRecord.append(c) }
+            if scooter && c == 0x22 {
+                if quoted { quoted = false; afterQuote = true } else if afterQuote { quoted = true; afterQuote = false } else { quoted = true }
+                return
+            }
+            afterQuote = false
+            guard c == 0x0a && !quoted else { return }
+            rows += 1; count = 0
+            if header {
+                header = false
+                let prefix = scooter ? RideArchive.journalHeader : motion ? RideArchive.motionHeader : RideArchive.phoneHeader
+                guard JavaText.trim(String(decoding: first, as: UTF16.self)) == prefix else { throw BackupError("backup_engine_unsupported_ride_journal_format") }
+            } else if !scooter {
+                try RideArchive.validatePhoneRecord(JavaText.trim(String(decoding: phoneRecord, as: UTF16.self)), motion: motion)
+                phoneRecord.removeAll(keepingCapacity: true)
+            }
+        }
+    }
+    static func validatePhoneRecord(_ line: String, motion: Bool) throws {
         if line.isEmpty { return } // Recorder recovery can append a blank line before GAP.
         let fields = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
         let bad = BackupError("backup_engine_phone_sensor_record_invalid")

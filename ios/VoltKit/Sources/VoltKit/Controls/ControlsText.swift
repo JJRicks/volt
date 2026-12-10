@@ -66,29 +66,35 @@ public enum ControlsText {
     public static func modelLine(_ pid: String) -> String { TextCatalog.string("controls_model_line", pid) }
     public static func modelLineUnconfirmed(_ pid: String) -> String { TextCatalog.string("controls_model_line_unconfirmed", pid) }
 
-    // controls_feature_*
-    static var featureLabels: [String: String] { [
-        "lock": TextCatalog.string("controls_feature_lock"), "cruise_control": TextCatalog.string("controls_feature_cruise_control"), "energy_recovery": TextCatalog.string("controls_feature_energy_recovery"),
-        "acceleration": TextCatalog.string("controls_feature_acceleration"), "headlight": TextCatalog.string("controls_feature_headlight"), "auto_sensor": TextCatalog.string("controls_feature_auto_sensor"),
-        "traction_control": TextCatalog.string("controls_feature_traction_control"), "turn_sound": TextCatalog.string("controls_feature_turn_sound"), "display_units": TextCatalog.string("controls_feature_display_units"),
-        "range_algorithm": TextCatalog.string("controls_feature_range_algorithm"), "start_speed": TextCatalog.string("controls_feature_start_speed"), "speed_limit": TextCatalog.string("controls_feature_speed_limit"),
-        "maximum_speed": TextCatalog.string("controls_feature_maximum_speed"), "dual_drive": TextCatalog.string("controls_feature_dual_drive"), "drive_speed_limit": TextCatalog.string("controls_feature_drive_speed_limit"),
-        "charge_limit": TextCatalog.string("controls_feature_charge_limit"), "timed_charging": TextCatalog.string("controls_feature_timed_charging"), "charge_start": TextCatalog.string("controls_feature_charge_start"),
-        "lock_expiry": TextCatalog.string("controls_feature_lock_expiry"), "low_power": TextCatalog.string("controls_feature_low_power"), "long_range_mode": TextCatalog.string("controls_feature_long_range_mode"),
-        "hill_start_assist": TextCatalog.string("controls_feature_hill_start_assist"), "parking_assist": TextCatalog.string("controls_feature_parking_assist"), "hill_descent_control": TextCatalog.string("controls_feature_hill_descent_control"),
-        "overspeed_control": TextCatalog.string("controls_feature_overspeed_control"), "prompt_tone": TextCatalog.string("controls_feature_prompt_tone"), "proximity_key": TextCatalog.string("controls_feature_proximity_key"),
-        "pin": TextCatalog.string("controls_feature_pin"), "ambient_light_mode": TextCatalog.string("controls_feature_ambient_light_mode"), "logo_light": TextCatalog.string("controls_feature_logo_light"),
-        "daytime_light": TextCatalog.string("controls_feature_daytime_light"), "line_lights": TextCatalog.string("controls_feature_line_lights"), "star_lights": TextCatalog.string("controls_feature_star_lights"),
-    ] }
-    static func lightPattern(_ lights: String) -> String { TextCatalog.string("controls_feature_light_pattern", lights) }
-    static func lightColor(_ lights: String) -> String { TextCatalog.string("controls_feature_light_color", lights) }
-    static func lightBoostColor(_ lights: String) -> String { TextCatalog.string("controls_feature_light_boost_color", lights) }
-    static var featureAbout: [String: String] { [
-        "acceleration": TextCatalog.string("controls_feature_acceleration_about"), "auto_sensor": TextCatalog.string("controls_feature_auto_sensor_about"),
-        "range_algorithm": TextCatalog.string("controls_feature_range_algorithm_about"), "maximum_speed": TextCatalog.string("controls_feature_maximum_speed_about"),
-        "lock_expiry": TextCatalog.string("controls_feature_lock_expiry_about"), "hill_start_assist": TextCatalog.string("controls_feature_hill_start_assist_about"),
-        "parking_assist": TextCatalog.string("controls_feature_parking_assist_about"), "hill_descent_control": TextCatalog.string("controls_feature_hill_descent_control_about"),
-    ] }
+    // controls_feature_*: each control's name and caption key, by its catalogue key. ScooterCommands.Feature words them
+    // when read (Android's Msg), never once at the catalogue's making (#1036 r1 F08).
+    static let featureLabelKeys: [String: String] = [
+        "lock": "controls_feature_lock", "cruise_control": "controls_feature_cruise_control", "energy_recovery": "controls_feature_energy_recovery",
+        "acceleration": "controls_feature_acceleration", "headlight": "controls_feature_headlight", "auto_sensor": "controls_feature_auto_sensor",
+        "traction_control": "controls_feature_traction_control", "turn_sound": "controls_feature_turn_sound", "display_units": "controls_feature_display_units",
+        "range_algorithm": "controls_feature_range_algorithm", "start_speed": "controls_feature_start_speed", "speed_limit": "controls_feature_speed_limit",
+        "maximum_speed": "controls_feature_maximum_speed", "dual_drive": "controls_feature_dual_drive", "drive_speed_limit": "controls_feature_drive_speed_limit",
+        "charge_limit": "controls_feature_charge_limit", "timed_charging": "controls_feature_timed_charging", "charge_start": "controls_feature_charge_start",
+        "lock_expiry": "controls_feature_lock_expiry", "low_power": "controls_feature_low_power", "long_range_mode": "controls_feature_long_range_mode",
+        "hill_start_assist": "controls_feature_hill_start_assist", "parking_assist": "controls_feature_parking_assist", "hill_descent_control": "controls_feature_hill_descent_control",
+        "overspeed_control": "controls_feature_overspeed_control", "prompt_tone": "controls_feature_prompt_tone", "proximity_key": "controls_feature_proximity_key",
+        "pin": "controls_feature_pin", "ambient_light_mode": "controls_feature_ambient_light_mode", "logo_light": "controls_feature_logo_light",
+        "daytime_light": "controls_feature_daytime_light", "line_lights": "controls_feature_line_lights", "star_lights": "controls_feature_star_lights",
+    ]
+    static var featureLabels: [String: String] { featureLabelKeys.mapValues { TextCatalog.string($0) } }
+    /// A light zone's pattern, colour and boost colour names, the zone's own name inside.
+    static let lightPatternKey = "controls_feature_light_pattern", lightColorKey = "controls_feature_light_color"
+    static let lightBoostColorKey = "controls_feature_light_boost_color"
+    static func lightPattern(_ lights: String) -> String { TextCatalog.string(lightPatternKey, lights) }
+    static func lightColor(_ lights: String) -> String { TextCatalog.string(lightColorKey, lights) }
+    static func lightBoostColor(_ lights: String) -> String { TextCatalog.string(lightBoostColorKey, lights) }
+    static let featureAboutKeys: [String: String] = [
+        "acceleration": "controls_feature_acceleration_about", "auto_sensor": "controls_feature_auto_sensor_about",
+        "range_algorithm": "controls_feature_range_algorithm_about", "maximum_speed": "controls_feature_maximum_speed_about",
+        "lock_expiry": "controls_feature_lock_expiry_about", "hill_start_assist": "controls_feature_hill_start_assist_about",
+        "parking_assist": "controls_feature_parking_assist_about", "hill_descent_control": "controls_feature_hill_descent_control_about",
+    ]
+    static var featureAbout: [String: String] { featureAboutKeys.mapValues { TextCatalog.string($0) } }
 
     // controls_group_*
     static var groups: [String: String] { [
@@ -174,6 +180,11 @@ public enum ControlsText {
     public static var confirmingPart: String { TextCatalog.string("main_row_confirming_part") }
     /// main_row_state_note: a row's note in its spoken state.
     public static func stateNote(_ note: String) -> String { TextCatalog.string("main_row_state_note", note) }
+    /// MainActivity.rowStateNote (and the chip's spoken part): the row's note or chip after its value, lower-cased in
+    /// English (MainActivity.lowerInEnglish: ", stale" rather than ", Stale"); other languages keep its case (P4, #1018).
+    public static func rowStateNote(_ note: String) -> String {
+        stateNote(SearchFold.legacy ? note.lowercased(with: SearchFold.root) : note)
+    }
     /// ble_wait_current_change: BleController.refused's words for a change refused while another waits.
     public static var waitCurrentChange: String { TextCatalog.string("ble_wait_current_change") }
     /// main_controls_last_seen, ble_status_connecting: the disconnected banner's words.

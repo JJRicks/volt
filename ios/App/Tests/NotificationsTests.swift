@@ -4,6 +4,7 @@
 // daylight-saving change, after a relaunch), a ride's automatic end (planned while suspended, withdrawn when the ride
 // goes on), forgetting a scooter, and where a tap goes (also after a relaunch). Nothing here reaches iOS's center.
 
+import UIKit
 import XCTest
 import VoltKit
 import UserNotifications
@@ -134,7 +135,7 @@ final class NotificationsTests: XCTestCase {
 
     // MARK: permission
 
-    func testPermissionNotAskedThenAllowedAskedOnceOnly() {
+    @MainActor func testPermissionNotAskedThenAllowedAskedOnceOnly() {
         let n = notices(.notAsked)
         XCTAssertEqual(center.prompts, 0, "never asked at launch")
         n.post(request())
@@ -145,7 +146,14 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(heard, true)
         XCTAssertEqual(n.permission, .allowed)
         n.askFromTap()
+        // Asked already: Allow opens iOS's Settings for Volt instead, through SubPageAway's opener, recorded here. The real
+        // one sent Volt to the background for the rest of the app suite: every later render drew Canvas blank.
+        var opened: [URL] = []
+        let away = SubPageAway.shared, savedOpen = away.open
+        away.open = { opened.append($0) }
+        defer { away.open = savedOpen; away.resetForTests() }
         n.allowTapped()
+        XCTAssertEqual(opened, [URL(string: UIApplication.openNotificationSettingsURLString)!], "Settings, not a second prompt")
         XCTAssertEqual(center.prompts, 1, "iOS's prompt once, ever")
         XCTAssertEqual(center.askedOptions, [[.alert, .sound]], "alerts and sounds (the battery alarm's), no badge")
         n.post(request())
@@ -612,6 +620,40 @@ final class NotificationsTests: XCTestCase {
         AppModel.makeNoticeCenter = { [center] in center! }
         center.permissionNow = .allowed
         return AppModel(storage: storage, secrets: InMemorySecretBackend(), settings: defaults, policyClock: ManualScheduler())
+    }
+
+    /// A language change plans the maintenance reminders already handed to iOS again, in the new language: one that
+    /// comes later, with no other replan between, says the new words; its moment and its count stay (#1036 r2 F01).
+    func testALanguageChangePlansTheRemindersAlreadyHandedToIOSInIt() throws {
+        let storage = InMemoryScooterListStorage()
+        let model = makeModel(storage: storage)
+        var a = SavedScooter(peripheralID: UUID(), hardwareAddress: "02:00:00:00:00:0A", advertisedPid: SimulationScene.advertisedPid)
+        a.name = "Alpha"
+        model.store.put(a)
+        model.select(a.id)
+        _ = model.notices // the wiring: a changed reminder is planned at once
+        let scope = a.id.uuidString
+        let now = model.maintenance.now()
+        model.maintenance.keeper.update(scope) { s in
+            s.on = true
+            _ = MaintenanceView.add(&s, task: "brakes", name: "", km: nil, days: 2, months: 0, notify: true, baseWall: now,
+                                    typedRawKm: .nan, nowWall: now)
+        }
+        let prefix = NoticeRequest.id(.maintenance, scope) + "@"
+        func planned() -> [NoticeRequest] { center.pending.filter { $0.key.hasPrefix(prefix) }.sorted { $0.key < $1.key }.map(\.value) }
+        let english = try XCTUnwrap(planned().first)
+        XCTAssertEqual(planned().count, 1)
+        XCTAssertEqual(english.title, L.maintenanceNoticeTitle(1, name: "Alpha"))
+        TextCatalog.chosenLanguage = "de"
+        defer { TextCatalog.chosenLanguage = AppLanguages.english }
+        model.languageChanged()
+        let german = try XCTUnwrap(planned().first)
+        XCTAssertEqual(planned().count, 1, "planned again, not twice")
+        XCTAssertEqual(german.title, L.maintenanceNoticeTitle(1, name: "Alpha"))
+        XCTAssertNotEqual(german.title, english.title)
+        XCTAssertNotEqual(german.body, english.body)
+        XCTAssertEqual(german.at, english.at)
+        XCTAssertEqual(german.id, english.id)
     }
 
     func testATapOpensThePageForTheRightScooterAlsoAfterARelaunch() {

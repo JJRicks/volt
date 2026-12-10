@@ -42,9 +42,16 @@ public protocol BackupStorage {
     var layouts: DashboardLayoutReader { get }
     /// Storage.validateProfiles: an extra check of a backup's `profiles.items` (none by default).
     func validateProfiles(_ items: String) throws
+    /// Where this call reports how far it has got (the Restore screen's bar, 2.0.9); none by default.
+    var progress: RestoreProgress { get }
+    /// The iPhone's stores bring a backup's scooter IDs to the iPhone's spelling once staged (AppBackup.canonicalize):
+    /// opening a file plans a share of its bar for that. False by default.
+    var renamesProfiles: Bool { get }
 }
 public extension BackupStorage {
     func validateProfiles(_ items: String) throws {}
+    var progress: RestoreProgress { .none }
+    var renamesProfiles: Bool { false }
 }
 
 // MARK: - What staging returns
@@ -61,6 +68,19 @@ public struct BackupRecording: Equatable, Sendable {
     public let readable: Bool
     /// Paths below files/, sidecars first, journal last.
     public let group: [String]
+}
+
+/// A stage's rides compared for another scooter without being written (BackupArchive.mappedDigest): by file, the digest
+/// for one scooter of that file as it was (its identity, size and date). Any thread.
+final class MappedDigests: @unchecked Sendable {
+    private let lock = NSLock()
+    private var known: [String: (key: String, digest: (Int64, [UInt8]))] = [:]
+    func get(_ path: String, _ key: String) -> (Int64, [UInt8])? {
+        lock.lock(); defer { lock.unlock() }
+        guard let entry = known[path], entry.key == key else { return nil }
+        return entry.digest
+    }
+    func put(_ path: String, _ key: String, _ digest: (Int64, [UInt8])) { lock.lock(); known[path] = (key, digest); lock.unlock() }
 }
 
 /// BackupArchive.Prepared: a staged file and what it holds.
@@ -83,6 +103,8 @@ public final class BackupPrepared {
     /// The version code of the app that made the backup (v2); 0 where the format records none.
     public internal(set) var appVersionCode: Int32 = 0
     public internal(set) var consumed = false
+    /// Rides a review compared for another scooter without writing them (BackupArchive.mappedDigest, #1042 r1 F03).
+    let mapped = MappedDigests()
     public var encrypted: Bool { kind == "v2" || kind == "v1" }
 
     init(kind: String, directory: URL, data: URL, created: Int64, complete: Bool, categories: OrderedMap<Int>, sources: [BackupSource],
@@ -190,11 +212,16 @@ public enum BackupArchive {
     private static func encrypted(_ storage: BackupStorage, _ input: ByteSource, _ password: String?) throws -> BackupPrepared {
         try BackupContainer.requirePassword(password)
         let directory = try newStage(storage)
+        let progress = storage.progress
+        // Decrypting takes the first tenth of the bar; the rest is planned once the backup's own list of contents is read.
+        progress.plan([.unpacking, .unpacking], [1, 9])
+        progress.step(.unpacking, progress.sourceBytes, .uncounted)
         do {
             let payload = directory.appendingPathComponent("payload.zip")
-            // Authenticate every record, including the terminal record, before interpreting ZIP input.
+            // Authenticate every record, including the terminal record, before interpreting ZIP input. The payload is this
+            // stage's own temporary copy, read back at once and removed: no flush (a stage never outlives a restart).
             let sink = try FileSink(creating: payload)
-            do { try BackupContainer.decrypt(input, sink, password: password!); try sink.close() } catch { try? sink.close(sync: false); throw error }
+            do { try BackupContainer.decrypt(progress.counting(input), sink, password: password!); try sink.close(sync: false) } catch { try? sink.close(sync: false); throw error }
             let data = directory.appendingPathComponent("data")
             try BackupFiles.mkdir(data)
             let format: String
@@ -231,6 +258,13 @@ public enum BackupArchive {
             throw BackupError("backup_engine_backup_needs_compatible_newer")
         }
         seen.insert(MANIFEST)
+        // The older format lists no sizes per kind: the rides' check is planned by every byte (Android #1038 r1 F01: the
+        // unpack is counted here too, so the bar never waits at the first tenth).
+        let progress = storage.progress
+        planChecks(progress, unpack: expectedBytes, rides: expectedBytes, charges: 0, history: 0, renaming: storage.renamesProfiles)
+        progress.step(.unpacking, expectedBytes, .bytes)
+        let syncs = RestoreWorkers()
+        defer { syncs.close() }
         while let entry = try zip.nextEntry() {
             let name = entry.name
             if !seen.insert(name).inserted || entry.isDirectory || (name != "preferences.bin" && !BackupFiles.allowedFile(name)) || !folded.insert(name.lowercased()).inserted {
@@ -241,14 +275,17 @@ public enum BackupArchive {
                 var bytes = try BackupFiles.readBounded(zip, BackupPreferences.MAX_PREFERENCES)
                 defer { bytes.wipe() }
                 total = try BackupContainer.addBounded(total, Int64(bytes.count), BackupContainer.MAX_BYTES)
+                progress.add(Int64(bytes.count))
                 prefs = try BackupPreferences.decode(bytes)
             } else {
-                let copied = try BackupFiles.extract(zip, to: try BackupFiles.contained(data, name),
-                                                     limit: min(BackupFiles.fileLimit(name), BackupContainer.MAX_BYTES - total))
+                let target = try BackupFiles.contained(data, name)
+                let copied = try BackupFiles.extract(zip, to: target, limit: min(BackupFiles.fileLimit(name), BackupContainer.MAX_BYTES - total),
+                                                     progress: progress, syncs: syncs)
                 total = try BackupContainer.addBounded(total, copied, BackupContainer.MAX_BYTES)
                 count += 1
             }
         }
+        try syncs.await()
         guard let prefs, count == Int(expectedCount), total == expectedBytes else { throw BackupError("backup_engine_backup_incomplete_inconsistent_contents") }
         try BackupPreferences.validateTypes(prefs)
         let db = data.appendingPathComponent(DATABASE)
@@ -288,6 +325,15 @@ public enum BackupArchive {
         if input.read() != -1 || expectedEntries < 0 || Int(expectedEntries) > BackupContainer.MAX_ENTRIES || expectedBytes < 0 || expectedBytes > BackupContainer.MAX_BYTES {
             throw BackupError("backup_engine_backup_invalid_metadata")
         }
+        let progress = storage.progress
+        let renaming = renames(storage, table.keys)
+        planChecks(progress, unpack: expectedBytes, rides: declared["rides"]?.bytes ?? 0, charges: declared["charges"]?.bytes ?? 0, history: declared["history"]?.bytes ?? 0,
+                   renaming: renaming)
+        progress.step(.unpacking, expectedBytes, .bytes)
+        // Each unpacked file is flushed to storage on another thread while the next is written; all are flushed before
+        // staging goes on (syncs.await), as each was before the next one started.
+        let syncs = RestoreWorkers()
+        defer { syncs.close() }
         var seen: Set<String> = [MANIFEST], folded: Set<String> = [MANIFEST]
         while let entry = try zip.nextEntry() {
             let name = entry.name
@@ -306,6 +352,7 @@ public enum BackupArchive {
                 var bytes = try BackupFiles.readBounded(zip, BackupPreferences.MAX_PREFERENCES)
                 defer { bytes.wipe() }
                 length = Int64(bytes.count)
+                progress.add(length)
                 for (namespace, values) in try BackupPreferences.decode(bytes, subset: true).entries {
                     var merged = prefs[namespace] ?? OrderedMap<BackupValue>()
                     for (key, value) in values.entries where merged.put(key, value) != nil { throw BackupError("backup_engine_backup_repeats_app_preference") }
@@ -315,15 +362,23 @@ public enum BackupArchive {
                 category = fileCategory(name)
                 guard let category, declared.contains(category) else { throw BackupError("backup_engine_backup_contains_unsupported_out") }
                 length = try BackupFiles.extract(zip, to: try BackupFiles.contained(data, name),
-                                                 limit: min(BackupFiles.fileLimit(name), BackupContainer.MAX_BYTES - total))
+                                                 limit: min(BackupFiles.fileLimit(name), BackupContainer.MAX_BYTES - total), progress: progress, syncs: syncs)
                 fileCount += 1
             }
             total = try BackupContainer.addBounded(total, length, BackupContainer.MAX_BYTES)
             if let category { let sum = actual[category] ?? Pair(0, 0); actual.put(category, Pair(sum.items + 1, sum.bytes + length)) }
         }
+        try syncs.await()
         if entries != Int(expectedEntries) || total != expectedBytes { throw BackupError("backup_engine_backup_incomplete_inconsistent_contents") }
         for (category, want) in declared.entries where (actual[category] ?? Pair(0, 0)) != want {
             throw BackupError("backup_engine_backup_incomplete_inconsistent_contents")
+        }
+        // A file whose scooter table names no scooter (each one forgotten, its rides kept) planned no renaming: when its
+        // rides name one in Android's spelling, the rest of the bar is planned again with Matching's share, so the bar
+        // isn't full while they're written for the iPhone's spelling (#1042 r1 F01).
+        if !renaming && table.isEmpty && ridesRename(storage, data.appendingPathComponent("files/rides")) {
+            planChecks(progress, unpack: 0, rides: declared["rides"]?.bytes ?? 0, charges: declared["charges"]?.bytes ?? 0, history: declared["history"]?.bytes ?? 0,
+                       renaming: true)
         }
         let prepared = try finish(storage, "v2", directory, data, created, complete, declared.keys, prefs, table, fileCount, total)
         prepared.appVersionCode = app
@@ -341,7 +396,15 @@ public enum BackupArchive {
 
     private static func rides(_ storage: BackupStorage, _ input: ByteSource) throws -> BackupPrepared {
         try BackupFiles.mkdir(storage.work)
+        // A ride file unpacks and checks each ride in RideArchive.stage before its sizes are known here: Unpacking's words
+        // and, with no total, a bar that moves on its own; the checks below then count (Android #1040, #1038 F02). A count
+        // of the file's bytes would read full while staging still checks every ride.
+        let progress = storage.progress
+        progress.step(.unpacking, 0, .uncounted)
         let rides = try RideArchive.stage(work: storage.work, input)
+        // A file naming no scooter: its rides' own (#1042 r1 F01, as a category backup's).
+        planChecks(progress, unpack: 0, rides: rides.bytes, charges: 0, history: 0,
+                   renaming: renames(storage, rides.profiles.keys) || (rides.profiles.isEmpty && ridesRename(storage, rides.directory.appendingPathComponent("rides"))))
         do {
             let data = rides.directory.appendingPathComponent("data"), files = data.appendingPathComponent("files")
             try BackupFiles.mkdir(files)
@@ -459,7 +522,8 @@ public enum BackupArchive {
     /// BackupArchive.finish: validate everything staged and describe it. Unreadable recordings are kept for an exact
     /// Replace everything but are never merged.
     static func finish(_ storage: BackupStorage, _ kind: String, _ directory: URL, _ data: URL, _ created: Int64, _ complete: Bool, _ present: [String],
-                       _ preferences: BackupPrefs, _ table: OrderedMap<BackupSource>?, _ fileCount: Int, _ totalBytes: Int64) throws -> BackupPrepared {
+                       _ preferences: BackupPrefs, _ table: OrderedMap<BackupSource>?, _ fileCount: Int, _ totalBytes: Int64,
+                       checked: [BackupRecording]? = nil) throws -> BackupPrepared {
         var prefs = BackupPrefs()
         for name in BackupPreferences.namespaces { prefs.put(name, preferences[name] ?? OrderedMap()) }
         for name in preferences.keys where !BackupPreferences.namespaces.contains(name) { throw BackupError("backup_engine_backup_unsupported_preference_group") }
@@ -469,28 +533,32 @@ public enum BackupArchive {
         if case let .string(text)? = items { try storage.validateProfiles(text) }
         var sources = table ?? OrderedMap<BackupSource>()
         for p in profiles where !sources.contains(p.id) { sources.put(p.id, BackupSource(id: p.id, name: p.name, serial: p.serial)) }
-        var rides: [BackupRecording] = [], charges: [BackupRecording] = [], orphans: [String] = []
+        var charges: [BackupRecording] = [], orphans: [String] = []
         let files = data.appendingPathComponent("files")
         var rideIds = Set<String>()
-        for name in BackupFiles.sortedNames(files.appendingPathComponent("rides")) {
-            let id = String(decoding: Array(name.utf16).dropLast(4), as: UTF16.self)
-            rideIds.insert(id.lowercased())
-            let group = RideArchive.paths(id).filter { BackupFiles.isFile(files.appendingPathComponent($0)) }
-            var summary: RideStore.Summary?
-            do {
-                for path in group { try RideArchive.validateText(files.appendingPathComponent(path), scooter: path.hasPrefix("rides/"), motion: path.hasSuffix("-motion.csv")) }
-                summary = try RideArchive.inspectJournal(files.appendingPathComponent("rides/" + name))
-                if let s = summary, s.scooterId.isEmpty || s.scooterId.utf16.count > 160 { summary = nil }
-            } catch { summary = nil }
-            if let s = summary {
-                // The journal's own START clocks, as the phone's rides are keyed (rideStart): the replay reads an
-                // out-of-range start as unset (RideJournal.replayStartWall), the identity keeps it raw.
-                let start = BackupArchive.rideStart(files.appendingPathComponent("rides/" + name))
-                rides.append(BackupRecording(id: id, path: "rides/" + name, profile: s.scooterId, wall: start?.wallMs ?? s.startWallMs,
-                                             mono: start?.monotonicMs ?? s.startMonotonicMs, readable: true, group: group))
-            } else {
-                rides.append(BackupRecording(id: id, path: "rides/" + name, profile: "", wall: 0, mono: 0, readable: false, group: group))
+        let progress = storage.progress
+        let rides: [BackupRecording]
+        if let checked {
+            // Rides this stage already checked (AppBackup.canonicalize, which checked again what it rewrote).
+            rides = checked
+            for ride in checked { rideIds.insert(ride.id.lowercased()) }
+        } else {
+            let names = BackupFiles.sortedNames(files.appendingPathComponent("rides"))
+            progress.step(.rides, Int64(names.count), .items)
+            // Each ride is checked on one of a few threads (its files' text, then its journal), into its own slot: the
+            // list keeps the folder's name order, as one ride after another gave it.
+            let slots = RideSlots(names.count)
+            try RestoreWorkers.with { workers in
+                for (index, name) in names.enumerated() {
+                    let id = String(decoding: Array(name.utf16).dropLast(4), as: UTF16.self)
+                    rideIds.insert(id.lowercased())
+                    workers.run {
+                        slots.put(index, checkRide(files, id: id, name: name))
+                        progress.add(1)
+                    }
+                }
             }
+            rides = slots.all
         }
         for name in BackupFiles.sortedNames(files.appendingPathComponent("phone-rides")) {
             let units = Array(name.utf16)
@@ -498,7 +566,12 @@ public enum BackupArchive {
             if !BackupFiles.isUUID(id) || !BackupFiles.isPhoneName(name) || !rideIds.contains(id.lowercased()) { orphans.append("phone-rides/" + name) }
         }
         var chargeIds = Set<String>()
-        for name in BackupFiles.sortedNames(files.appendingPathComponent("charge-recordings")) {
+        let chargeNames = BackupFiles.sortedNames(files.appendingPathComponent("charge-recordings"))
+        // Charges are counted the first time they are checked (canonicalize's second look has no step of its own).
+        let counting = checked == nil
+        if counting { progress.step(.charges, Int64(chargeNames.count), .items) }
+        for name in chargeNames {
+            defer { if counting { progress.add(1) } }
             let id = String(decoding: Array(name.utf16).prefix(36), as: UTF16.self)
             guard chargeIds.insert(id.lowercased()).inserted else { throw BackupError("backup_engine_backup_repeats_charge_recording") }
             let url = files.appendingPathComponent("charge-recordings/" + name)
@@ -520,6 +593,7 @@ public enum BackupArchive {
         let database = data.appendingPathComponent(DATABASE)
         let hasDatabase = FileManager.default.fileExists(atPath: database.path)
         if hasDatabase {
+            progress.step(.history, 0, .uncounted)
             try storage.history.validate(database)
             for id in try storage.history.profiles(database) where !history.contains(id) { history.append(id) }
         }
@@ -546,6 +620,61 @@ public enum BackupArchive {
         return BackupPrepared(kind: kind, directory: directory, data: data, created: created, complete: complete, categories: categories,
                               sources: sources.keys.map { sources[$0]! }, preferences: prefs, profiles: profiles, rides: rides, charges: charges,
                               orphans: orphans, history: history, files: fileCount, bytes: totalBytes)
+    }
+
+    /// One staged ride, checked as finish does: every file's text, then its journal's replay. Unreadable: listed, never
+    /// merged. Any thread.
+    static func checkRide(_ files: URL, id: String, name: String) -> BackupRecording {
+        let group = RideArchive.paths(id).filter { BackupFiles.isFile(files.appendingPathComponent($0)) }
+        var summary: RideStore.Summary?
+        do {
+            for path in group { try RideArchive.validateText(files.appendingPathComponent(path), scooter: path.hasPrefix("rides/"), motion: path.hasSuffix("-motion.csv")) }
+            summary = try RideArchive.inspectStaged(files.appendingPathComponent("rides/" + name))
+            if let s = summary, s.scooterId.isEmpty || s.scooterId.utf16.count > 160 { summary = nil }
+        } catch { summary = nil }
+        guard let s = summary else { return BackupRecording(id: id, path: "rides/" + name, profile: "", wall: 0, mono: 0, readable: false, group: group) }
+        // The journal's own START clocks, as the phone's rides are keyed (rideStart): the replay reads an out-of-range
+        // start as unset (RideJournal.replayStartWall), the identity keeps it raw.
+        let start = BackupArchive.rideStart(files.appendingPathComponent("rides/" + name))
+        return BackupRecording(id: id, path: "rides/" + name, profile: s.scooterId, wall: start?.wallMs ?? s.startWallMs,
+                               mono: start?.monotonicMs ?? s.startMonotonicMs, readable: true, group: group)
+    }
+    /// One result a task, each in its place, filled from any thread.
+    final class Slots<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var slots: [T?]
+        init(_ count: Int) { slots = Array(repeating: nil, count: count) }
+        func put(_ index: Int, _ value: T) { lock.lock(); slots[index] = value; lock.unlock() }
+        var all: [T] { lock.lock(); defer { lock.unlock() }; return slots.map { $0! } }
+    }
+    /// The checked rides, each in its place in the folder's order, filled from any thread.
+    final class RideSlots: @unchecked Sendable {
+        private let lock = NSLock()
+        private var slots: [BackupRecording?]
+        init(_ count: Int) { slots = Array(repeating: nil, count: count) }
+        func put(_ index: Int, _ ride: BackupRecording) { lock.lock(); slots[index] = ride; lock.unlock() }
+        var all: [BackupRecording] { lock.lock(); defer { lock.unlock() }; return slots.map { $0! } }
+    }
+    /// The rest of opening a file's bar: unpacking (a full backup) and checking each kind, by size; then, where the
+    /// storage renames scooter IDs and `renaming` says the file needs it, the rides written again for the iPhone's
+    /// spelling and the history checked again (AppBackup.canonicalize).
+    static func planChecks(_ progress: RestoreProgress, unpack: Int64, rides: Int64, charges: Int64, history: Int64, renaming: Bool = false) {
+        progress.plan([.unpacking, .rides, .charges, .history, .matching, .history],
+                      [RestoreProgress.cost(.unpacking, unpack), RestoreProgress.cost(.rides, rides), RestoreProgress.cost(.charges, charges), RestoreProgress.cost(.history, history),
+                       renaming ? RestoreProgress.cost(.matching, rides) : 0, renaming ? RestoreProgress.cost(.history, history) : 0])
+    }
+    /// Whether any ride journal in this folder names a scooter in another spelling than the iPhone's (by its START, as
+    /// rideStart reads it); the first one tells.
+    static func ridesRename(_ storage: BackupStorage, _ folder: URL) -> Bool {
+        guard storage.renamesProfiles else { return false }
+        return BackupFiles.sortedNames(folder).contains { (name: String) -> Bool in
+            guard let start = rideStart(folder.appendingPathComponent(name)) else { return false }
+            return renames(storage, [start.scooterId])
+        }
+    }
+    /// Whether any of these scooter IDs is a UUID written in another spelling than the iPhone's (Android's lower case).
+    static func renames(_ storage: BackupStorage, _ ids: [String]) -> Bool {
+        storage.renamesProfiles && ids.contains { UUID(uuidString: $0).map { $0.uuidString } != nil && UUID(uuidString: $0)!.uuidString != $0 }
     }
 
     /// BackupArchive.referenced with every category: backup scooters whose data a restore would place.

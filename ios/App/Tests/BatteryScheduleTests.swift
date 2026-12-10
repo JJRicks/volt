@@ -440,6 +440,27 @@ final class BatteryScheduleTests: XCTestCase {
         XCTAssertEqual(BatterySummaryCard.limit(c.controls), 80)
     }
 
+    /// The summary's level, health and charge target go through the language's percent template, as Android's
+    /// HubBatterySummary (Fmt.percent): the sign before the number in Turkish, after a space in German; English as
+    /// before (#1036 r1 F03).
+    func testTheSummarysPercentagesFollowTheLanguagesTemplate() {
+        defer { TextCatalog.chosenLanguage = AppLanguages.english }
+        TextCatalog.chosenLanguage = AppLanguages.english
+        XCTAssertEqual(BatterySummaryCard.percent(97), "97%")
+        XCTAssertEqual(BatterySummaryCard.stateLine(charging: true, limit: 80), L.batteryChargingTo("80%"))
+        XCTAssertTrue(BatteryCellLook.percentParts(74) == ("", "74", "%"))
+        TextCatalog.chosenLanguage = "tr"
+        XCTAssertEqual(BatterySummaryCard.percent(97), "%97")
+        XCTAssertEqual(BatterySummaryCard.stateLine(charging: true, limit: 80),
+                       TextCatalog.render("hub_battery_charging_to", language: "tr", args: [.text("%80")]))
+        XCTAssertTrue(BatteryCellLook.percentParts(74) == ("%", "74", ""), "the big level's sign before it")
+        TextCatalog.chosenLanguage = "de"
+        XCTAssertEqual(BatterySummaryCard.percent(97), TextCatalog.render("fmt_percent", language: "de", args: [.text("97")]))
+        XCTAssertNotEqual(BatterySummaryCard.percent(97), "97%")
+        XCTAssertEqual(BatterySummaryCard.stateLine(charging: false, limit: 80), L.batteryNotCharging)
+        XCTAssertEqual(BatterySummaryCard.stateLine(charging: true, limit: nil), L.charging)
+    }
+
     func testTheFinishTimeCanBeChangedFromTheSheet() throws {
         try connect()
         let pick = try XCTUnwrap(hub.doneByTimePick(), hub.message ?? "")

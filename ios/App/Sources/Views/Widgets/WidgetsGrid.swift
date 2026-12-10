@@ -238,6 +238,9 @@ struct WidgetsGrid: View {
             .frame(width: frame.width, height: frame.height)
             .background { if editor.editing { editChrome(widget, lifted: editor.gesture?.id == widget.id) } }
             .overlay { if editor.editing { editControls(widget, frame: frame, measure: measure) } }
+            // The resize corner flush with the card's own lower-right corner, as Android's (addFloating: Gravity.BOTTOM |
+            // RIGHT), apart from the editor bar, which can run taller than a one-row card.
+            .overlay(alignment: .bottomTrailing) { if editor.editing { cornerHandle(widget, measure: measure) } }
             // A note's own tap target over it and over the editor's controls' touch margins, but not over their drawn
             // squares, which keep their taps (#927 r1 F01).
             .overlayPreferenceValue(WidgetNoteTarget.self) { (value: WidgetNoteTarget.Value) in noteTarget(widget, value) }
@@ -258,7 +261,7 @@ struct WidgetsGrid: View {
 
     /// While editing, a tap on a note card's note opens its editor (the note's subtitle, tagged EDIT_ACTION, stays on when
     /// Tile.disableInputs turns the rest off). The card takes no touches then, so this target lies over it, on the note's
-    /// place (at least 48 pt wide) within the card's bounds, and over the editor's controls but for their drawn squares
+    /// place (at least 48 pt wide) within the card's bounds, and over the editor's controls but for where they're drawn
     /// (WidgetNoteTarget.shape); VoiceOver hears "<note>. Edit note".
     @ViewBuilder
     private func noteTarget(_ widget: DashboardConfig.Widget, _ value: WidgetNoteTarget.Value) -> some View {
@@ -267,10 +270,9 @@ struct WidgetsGrid: View {
                 let viewport: CGRect? = value.viewport.map { proxy[$0] }
                 let place: CGRect = WidgetNoteTarget.place(proxy[anchor], card: CGRect(origin: .zero, size: proxy.size), viewport: viewport)
                 let drawn: [CGRect] = value.drawn.map { proxy[$0] }
-                let round: [CGRect] = value.round.map { proxy[$0] }
                 if !place.isNull, !place.isEmpty {
                     Color.clear
-                        .contentShape(WidgetNoteTarget.shape(place: place, drawn: drawn, round: round), eoFill: true)
+                        .contentShape(WidgetNoteTarget.shape(place: place, drawn: drawn), eoFill: true)
                         .frame(width: place.width, height: place.height)
                         .onTapGesture { noteFor = widget }
                         .accessibilityElement()
@@ -315,14 +317,7 @@ struct WidgetsGrid: View {
                     .accessibilityAction { placing = widget }
                     .accessibilityIdentifier("widget-grip:" + widget.type)
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            WidgetCornerHandle()
-                .highPriorityGesture(resizeGesture(widget, measure: measure))
-                .accessibilityElement()
-                .accessibilityLabel(TextCatalog.string("dashboard_resize_widget_named", name))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { sizing = widget }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(4)
         // VoiceOver: the card's edits as actions (the pickers stand in for dragging).
@@ -337,6 +332,16 @@ struct WidgetsGrid: View {
             }
         }
         .accessibilityAction(named: Text(TextCatalog.string("dashboard_remove_named", name))) { editor.remove(widget) }
+    }
+
+    /// The resize corner (Tile.cornerHandle): drag to resize; a tap opens Size.
+    private func cornerHandle(_ widget: DashboardConfig.Widget, measure: Measure) -> some View {
+        WidgetCornerHandle()
+            .highPriorityGesture(resizeGesture(widget, measure: measure))
+            .accessibilityElement()
+            .accessibilityLabel(TextCatalog.string("dashboard_resize_widget_named", DashboardConfig.displayTitle(widget)))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { sizing = widget }
     }
 
     /// Android's touch slop (8 dp) and long-press time (ViewConfiguration: 400 ms).
@@ -435,13 +440,17 @@ struct WidgetsGrid: View {
         finger = nil
     }
 
-    /// A card's frame: its cells, rounded at both edges as Android rounds them, less the gap.
+    /// A card's frame: its cells, rounded at both edges, less the gap. Android (Grid.onMeasure/onLayout) rounds the left
+    /// and right edges, but the top and the height each on their own (round(y × row), round(h × row) − 10 dp): in its
+    /// pixels that moves a card's foot at most 1 px. Rounded to the iPhone's whole points, it moved it a whole point (9 pt
+    /// under the setting tiles at the largest text, where a row is 64 × 53/17 = 199.5 pt), so the foot is rounded as
+    /// the top is and the gap below a card is the grid's 10 pt at every text size.
     static func frame(_ cell: DashboardLayout.Cell, columnWidth: CGFloat, rowHeight: CGFloat) -> CGRect {
         let left = (CGFloat(cell.x) * columnWidth).rounded()
         let right = (CGFloat(cell.x + cell.w) * columnWidth).rounded()
         let top = (CGFloat(cell.y) * rowHeight).rounded()
-        let height = (CGFloat(cell.h) * rowHeight).rounded() - gap
-        return CGRect(x: left, y: top, width: max(1, right - left - gap), height: max(1, height))
+        let bottom = (CGFloat(cell.y + cell.h) * rowHeight).rounded()
+        return CGRect(x: left, y: top, width: max(1, right - left - gap), height: max(1, bottom - top - gap))
     }
 }
 

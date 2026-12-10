@@ -58,9 +58,13 @@ struct BatterySummaryCard: View {
 
     private func figures(_ level: Int, _ r: DashboardReadings) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            // The language's percent template says where the smaller sign sits (HubBatterySummary.large(Fmt.percent)):
+            // "74%" in English, "%74" in Turkish (#1036 r1 F03).
+            let parts = BatteryCellLook.percentParts(level)
             HStack(alignment: .firstTextBaseline, spacing: 1) {
-                Text("\(level)").font(VoltType.summaryLevel.font).monospacedDigit()
-                Text("%").font(VoltType.summaryLevelSign.font)
+                if !parts.before.isEmpty { Text(parts.before).font(VoltType.summaryLevelSign.font) }
+                Text(parts.amount).font(VoltType.summaryLevel.font).monospacedDigit()
+                if !parts.unit.isEmpty { Text(parts.unit).font(VoltType.summaryLevelSign.font) }
             }
             // A last-seen level is drawn muted (HubBatterySummary: soc.live ? text : muted).
             .foregroundStyle(r.batteryLive ? VoltPalette.text : VoltPalette.muted)
@@ -77,15 +81,24 @@ struct BatterySummaryCard: View {
 
     private func facts(_ r: DashboardReadings) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let health = health(r) { fact(L.healthCompact, "\(health)%") }
+            if let health = health(r) { fact(L.healthCompact, BatterySummaryCard.percent(health)) }
             if r.temperature.live, let t = r.temperature.text { fact(L.packTemperatureCompact, t) }
             if r.batteryLive, let charging = r.charging {
                 // The state line is muted like the rest of the column (HubBatterySummary.java:69).
-                Text(charging ? (limit.map { L.batteryChargingTo("\($0)%") } ?? L.charging) : L.batteryNotCharging)
+                Text(BatterySummaryCard.stateLine(charging: charging, limit: limit))
                     .font(VoltType.summaryLine.font)
                     .foregroundStyle(VoltPalette.muted)
             }
         }
+    }
+
+    /// A level, health or charge target through the language's percent template (Fmt.percent): "97%", "%97" in
+    /// Turkish, "97 %" in German (#1036 r1 F03).
+    static func percent(_ n: Int) -> String { L.percentText(String(n)) }
+
+    /// The state line: "Charging to 80%" with a known charge target, "Charging", or "Not charging".
+    static func stateLine(charging: Bool, limit: Int?) -> String {
+        charging ? (limit.map { L.batteryChargingTo(percent($0)) } ?? L.charging) : L.batteryNotCharging
     }
 
     /// "Health 97%": the name and the value both muted and regular, 5 dp apart (HubBatterySummary.fact, FACT_GAP_DP).
@@ -285,38 +298,37 @@ struct ChargerRow: View {
     }
 }
 
-/// showChargerEstimateChoice: Auto, Stock or High-speed, with Android's intro and note.
-private struct ChargerSheet: View {
+/// showChargerEstimateChoice: Android's sheet (sheetContent: the title, its intro and the round close), Auto, Stock or
+/// High-speed on Volt's selector, and the note; as tall as what it holds. A pick saves and closes the sheet.
+struct ChargerSheet: View {
     @ObservedObject var connection: ScooterConnection
     @Environment(\.dismiss) private var dismiss
+    /// Set by the first pick: a second tap while the sheet goes saves nothing more.
+    @State private var picked = false
+
+    /// The selector's order (Auto, Stock, High-speed): nil is Auto.
+    static let choices: [ChargeSessionStore.Charger?] = [nil, .stock, .highSpeed]
 
     var body: some View {
         let chosen = connection.chosenCharger
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(L.chargerIntro).font(VoltType.body.font).foregroundStyle(VoltPalette.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                Picker(L.chargerRow, selection: Binding(get: { chosen?.rawValue ?? "" }, set: { raw in
-                    connection.setChosenCharger(ChargeSessionStore.Charger(rawValue: raw))
-                    dismiss()
-                }).ticking()) {
-                    Text(L.chargerAuto).tag("")
-                    Text(L.chargerStock).tag(ChargeSessionStore.Charger.stock.rawValue)
-                    Text(L.chargerHighSpeed).tag(ChargeSessionStore.Charger.highSpeed.rawValue)
-                }
-                .pickerStyle(.segmented)
-                Text(L.chargerNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+        VoltSheet(title: L.chargerRow) {
+            VoltSheetNote(text: L.chargerIntro)
+            VoltSegmentedChoices(title: L.chargerRow, labels: [L.chargerAuto, L.chargerStock, L.chargerHighSpeed],
+                                 selected: Self.choices.firstIndex(of: chosen)) { i in
+                // SegmentedSelector: the chosen choice again does nothing; a new one ticks, saves and closes.
+                let charger = Self.choices[i]
+                guard !picked, charger != chosen else { return }
+                VoltHaptics.tick()
+                picked = true
+                connection.setChosenCharger(charger)
+                dismiss()
             }
-            .padding(.horizontal, VoltMetrics.pageSide)
-            .padding(.top, 8)
-            .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(L.chargerRow)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+            .accessibilityIdentifier("estimate-charger-selector")
+            // mainChargerNote: a caption 12 dp under the selector.
+            Text(L.chargerNote).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
         }
-        .presentationDetents([.medium, .large])
     }
 }
 

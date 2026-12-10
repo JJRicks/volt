@@ -13,7 +13,7 @@ struct RidingFrameView: View {
 
     var body: some View {
         switch s.frame {
-        case RidingLayout.HALO: RidingHalo(model: model, side: side)
+        case RidingLayout.HALO: RidingHalo(model: model, side: side, short: short)
         case RidingLayout.TRACE: RidingTrace(model: model, side: side, short: short)
         default: RidingFocusFrame(model: model, side: side, short: short)
         }
@@ -29,6 +29,8 @@ struct RidingCell: View {
     var centered = false
     var unitBelow = false
     var below: String? = nil
+    /// The line under the number keeps its room while `below` is nil (Android's INVISIBLE).
+    var belowRoom = false
     /// Its place in a name group (`ridingNameGroup()`) and its reading's content key; nil: its name decides alone.
     var member: Int? = nil
     var content: String? = nil
@@ -43,8 +45,10 @@ struct RidingCell: View {
             }
             RidingNumber(shown: s, maxSize: maxSize, unitBelow: unitBelow, centered: centered)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let below {
-                RidingLadder(rungs: [below], size: RidingMetrics.labelSize, color: RidingColors.dim)
+            if below != nil || belowRoom {
+                RidingLadder(rungs: [below ?? " "], size: RidingMetrics.labelSize, color: RidingColors.dim)
+                    .opacity(below == nil ? 0 : 1)
+                    .accessibilityHidden(below == nil)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -78,10 +82,14 @@ struct RidingStoppedOver<Content: View>: View {
     @ViewBuilder let content: () -> Content
     private var s: RidingSnapshot { model.snapshot }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The show and hide (RidingStoppedMotion): 220 ms STANDARD, the readout gone by halfway.
+    @State private var motion = RidingDiscMotionState()
+
     var body: some View {
         ZStack {
-            content().opacity(s.stoppedShown ? 0 : 1)
-            if s.stoppedShown {
+            content().modifier(RidingDiscFrame(progress: motion.progress, part: .readout))
+            if motion.present {
                 VStack(alignment: stacked ? .leading : .center, spacing: 6) {
                     if let note = model.lockNote, note != model.app?.connection?.controls.lock.note {
                         RidingLadder(rungs: [note], size: RidingMetrics.labelSize, weight: .medium, color: RidingColors.orange)
@@ -91,23 +99,37 @@ struct RidingStoppedOver<Content: View>: View {
                 .frame(maxWidth: stacked ? CGFloat(RidingFrames.STOPPED_CONTROLS_STACKED_MAX_DP) : nil)
                 .frame(maxWidth: stacked ? .infinity : nil, maxHeight: stacked ? .infinity : nil, alignment: .bottomLeading)
                 .opacity(Double(s.chromeAlpha))
-                .transition(.scale.combined(with: .opacity))
+                // Taps stop the moment they start to hide; a press already down ends there.
+                .allowsHitTesting(s.stoppedShown)
+                .accessibilityHidden(!s.stoppedShown)
             }
         }
-        .animation(RidingModel.reduceMotion() ? nil : .easeInOut(duration: 0.25), value: s.stoppedShown)
+        .onAppear { if s.stoppedShown { follow(true) } }
+        .onChange(of: s.stoppedShown) { _, shown in follow(shown) }
     }
 
-    private var row: some View {
-        HStack(spacing: 16) {
-            lock
-            RidingRecordDisc(model: model)
+    private func follow(_ shown: Bool) {
+        RidingDiscMotionState.follow($motion, shown: shown, reduceMotion: RidingModel.reduceMotionOverride ?? reduceMotion) { [model] in
+            model.snapshot.stoppedShown
         }
     }
+
+    /// Lock and Record side by side, 12 pt apart (stoppedOver's row: Record's 12 dp start margin).
+    private var row: some View {
+        HStack(spacing: 12) {
+            lock
+            RidingRecordDisc(model: model).modifier(RidingDiscFrame(progress: motion.progress, part: .button))
+        }
+    }
+
+    @Environment(\.ridingLockFrame) private var lockFrame
 
     @ViewBuilder private var lock: some View {
         if let connection = model.app?.connection {
             RidingLock(model: model, connection: connection)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { lockWidth?($0) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { lockFrame?($0) }
+                .modifier(RidingDiscFrame(progress: motion.progress, part: .button))
         }
     }
 
@@ -115,25 +137,33 @@ struct RidingStoppedOver<Content: View>: View {
     private var column: some View {
         VStack(alignment: .leading, spacing: 8) {
             lock
-            RidingRecordDisc(model: model)
+            RidingRecordDisc(model: model).modifier(RidingDiscFrame(progress: motion.progress, part: .button))
         }
     }
 }
 
-/// Home's lock control on the stopped controls (StoppedControls' Lock): the same bar, words and waiting state, its taps
-/// through riding mode's stopped-only queue (RidingModel.lockTap).
+/// Home's lock control on the stopped controls (StoppedControls' Lock): Android's compact switch (MainActivity.ridingLock:
+/// 20 pt corners, the state word on the track, the surface fill) in the 56 pt slot, its waiting state, and its taps through
+/// riding mode's stopped-only queue (RidingModel.lockTap).
 struct RidingLock: View {
     @ObservedObject var model: RidingModel
     @ObservedObject var connection: ScooterConnection
     var body: some View {
         // A tap the queue holds for a full stop shows on the bar (its side, waiting), and a second tap takes it back.
         LockBarView(bar: connection.controls.lock.holding(model.lockQueue.requestedTarget), connect: nil,
-                    toggle: { model.lockTap($0) }, cancel: nil)
+                    toggle: { model.lockTap($0) }, cancel: nil, compact: true, height: RidingMetrics.touch,
+                    refusalWarning: RidingLock.barWarns)
             .frame(maxWidth: .infinity)
     }
+
+    /// The bar's own warning buzz for a note: off here. Every refused riding-mode tap buzzes once, through the model's
+    /// reject (MainActivity.pumpLockQueue's Haptics.reject); the bar's note for the same refusal would buzz a second time
+    /// (#1046 r1 F06).
+    static let barWarns = false
 }
 
-/// Home's record disc: the ring and dot to start, the rounded square to stop.
+/// Home's record disc: the ring and dot to start, the rounded square to stop, drawn at Android's sizes (RecordGlyph on a
+/// 24-unit grid: a 16 ring of 1.8, a 7.2 dot, a 12 square with 2.5 corners).
 struct RidingRecordDisc: View {
     @ObservedObject var model: RidingModel
     private var s: RidingSnapshot { model.snapshot }
@@ -142,10 +172,12 @@ struct RidingRecordDisc: View {
             ZStack {
                 Circle().fill(s.recordEnabled ? VoltPalette.accent : VoltPalette.raised)
                 if s.recording {
-                    RoundedRectangle(cornerRadius: 4).fill(s.recordEnabled ? Color.white : RidingColors.dim).frame(width: 20, height: 20)
+                    RoundedRectangle(cornerRadius: RidingRecordGlyph.squareCorner).fill(s.recordEnabled ? Color.white : RidingColors.dim)
+                        .frame(width: RidingRecordGlyph.square, height: RidingRecordGlyph.square)
                 } else {
-                    Circle().stroke(s.recordEnabled ? Color.white : RidingColors.dim, lineWidth: 2.5).frame(width: 24, height: 24)
-                    Circle().fill(s.recordEnabled ? Color.white : RidingColors.dim).frame(width: 12, height: 12)
+                    Circle().stroke(s.recordEnabled ? Color.white : RidingColors.dim, lineWidth: RidingRecordGlyph.ringStroke)
+                        .frame(width: RidingRecordGlyph.ring, height: RidingRecordGlyph.ring)
+                    Circle().fill(s.recordEnabled ? Color.white : RidingColors.dim).frame(width: RidingRecordGlyph.dot, height: RidingRecordGlyph.dot)
                 }
             }
             .frame(width: RidingMetrics.touch, height: RidingMetrics.touch)
@@ -154,6 +186,11 @@ struct RidingRecordDisc: View {
         .disabled(!s.recordEnabled)
         .accessibilityLabel(s.recordSpoken)
     }
+}
+
+/// RidingScreen.RecordGlyph's sizes (points on a 24 pt glyph).
+enum RidingRecordGlyph {
+    static let ring: CGFloat = 16, ringStroke: CGFloat = 1.8, dot: CGFloat = 7.2, square: CGFloat = 12, squareCorner: CGFloat = 2.5
 }
 
 /// The power readout: watts with its caption.
@@ -170,6 +207,7 @@ struct RidingPowerReadout: View {
         VStack(alignment: .leading, spacing: 2) {
             RidingNumber(shown: drawn, maxSize: maxSize)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ridingWattsZero(drawn, maxSize: maxSize)
             caption(rung)
                 .opacity(Double(snapshot.chromeAlpha))
         }
@@ -208,8 +246,12 @@ struct RidingPowerReadout: View {
     }
 }
 
+/// Focus's divider line (RidingScreen.divider): 1 pt of outline, 6 above and 8 below.
 struct RidingDivider: View {
-    var body: some View { Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.vertical, 4) }
+    static let ABOVE: CGFloat = 6, BELOW: CGFloat = 8
+    var body: some View {
+        Rectangle().fill(VoltPalette.outline).frame(height: 1).padding(.top, RidingDivider.ABOVE).padding(.bottom, RidingDivider.BELOW)
+    }
 }
 
 // MARK: Focus
@@ -259,17 +301,22 @@ struct RidingFocusFrame: View {
         }
     }
 
+    /// The big number and its chips' rows. "Last 18.4 mph" under the number keeps its line while hidden, so the number never
+    /// jumps as the link drops, and goes only where the big reading isn't the speed (showSpeedLast: INVISIBLE or GONE).
     private var head: some View {
-        VStack(spacing: 0) {
-            RidingCell(shown: shown("big"), maxSize: 200, unitBelow: !(side && short), below: s.speedLast)
-            RidingChipRow(model: model, spots: RidingFrames.FOCUS_CHIPS)
+        let speed = s.spots["big"] == RidingLayout.SPEED
+        return RidingFocusHead(model: model, big: s.spots["big"], unitBelow: !(side && short), belowRoom: speed) {
+            RidingCell(shown: shown("big"), maxSize: 200, unitBelow: !(side && short), below: speed ? s.speedLast : nil, belowRoom: speed)
         }
     }
 
-    private var batteryRow: some View {
-        HStack(spacing: 14) {
+    /// The battery row: the battery with its segments beside the number while they fit (fitGauge(BESIDE)); any other
+    /// reading as a plain cell.
+    @ViewBuilder private var batteryRow: some View {
+        if let b = shown(RidingFocus.BATTERY_ROW), b.content == RidingLayout.BATTERY {
+            RidingBesideCell(shown: b, maxSize: 84)
+        } else {
             RidingCell(shown: shown(RidingFocus.BATTERY_ROW), maxSize: 84)
-            if let b = shown(RidingFocus.BATTERY_ROW), b.content == RidingLayout.BATTERY { RidingSegments(shown: b) }
         }
     }
 
@@ -285,23 +332,6 @@ struct RidingFocusFrame: View {
 extension RidingShown {
     /// Which content this is (from its first rung), for the battery's segments.
     var content: String? { percent.isNaN ? nil : RidingLayout.BATTERY }
-}
-
-/// The battery's ten segments, coloured by its band (Android's Segments).
-struct RidingSegments: View {
-    let shown: RidingShown
-    var body: some View {
-        let lit = shown.percent.isNaN ? 0 : RidingFocus.segments(shown.percent)
-        HStack(spacing: 3) {
-            ForEach(0..<RidingFocus.SEGMENTS, id: \.self) { i in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(i < lit ? RidingColors.tone(shown.tone == .dim ? .dim : shown.tone == .text ? .ok : shown.tone) : VoltPalette.track)
-            }
-        }
-        .frame(height: CGFloat(RidingFocus.SEGMENTS_HEIGHT_DP))
-        .frame(maxWidth: 220)
-        .accessibilityHidden(true)
-    }
 }
 
 // MARK: Halo
@@ -388,6 +418,18 @@ struct RidingStrip: View {
 struct RidingHalo: View {
     @ObservedObject var model: RidingModel
     let side: Bool
+    /// The window is under RidingFocus.SHORT_HEIGHT_DP tall: sideways, the strip, range and tiles take less height.
+    var short = false
+
+    /// RidingScreen.halo's margins. Upright: the range right under the ring, 8 to the tiles, 10 to the strip and the power
+    /// readout, 8 to the chips. Sideways: the middle column 12 after the left one, the readings 16 after the middle.
+    enum Gap {
+        static let range: CGFloat = 0, tiles: CGFloat = 8, strip: CGFloat = 10, power: CGFloat = 10, chips: CGFloat = 8
+        static let middle: CGFloat = 12, readings: CGFloat = 16
+    }
+    /// Sideways sizes, the short window's second (RidingScreen.halo): the strip's height and the range's and tiles' largest
+    /// number.
+    static func sideSizes(short: Bool) -> (strip: CGFloat, range: CGFloat, tiles: CGFloat) { short ? (40, 64, 52) : (48, 96, 84) }
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.ridingLearning) private var learningHook
     private var s: RidingSnapshot { model.snapshot }
@@ -396,7 +438,8 @@ struct RidingHalo: View {
 
     var body: some View {
         if side {
-            RidingWeights(axis: .horizontal, spacing: 14) {
+            let sizes = RidingHalo.sideSizes(short: short)
+            RidingWeights(axis: .horizontal) {
                 // The whole column is the stopped controls' slot: too narrow for a row, they stack at its foot, up over
                 // its empty top (RidingScreen.halo: stoppedOver(left, true)).
                 RidingStoppedOver(model: model, stacked: true) {
@@ -408,24 +451,26 @@ struct RidingHalo: View {
                 .ridingWeight(0.62)
                 RidingWeights {
                     ring.ridingWeight(1)
-                    if !strip.isEmpty { RidingStrip(readings: strip.map(shown), contents: strip.map { s.spots[$0] }).frame(height: 48) }
+                    if !strip.isEmpty { RidingStrip(readings: strip.map(shown), contents: strip.map { s.spots[$0] }).frame(height: sizes.strip) }
                 }
-                .ridingWeight(1.25)
+                .ridingWeight(1.25).ridingGap(Gap.middle)
                 RidingWeights(spacing: 10) {
-                    RidingCard(shown: shown("highlight"), maxSize: 96).ridingWeight(1)
-                    tiles(84).ridingWeight(1)
+                    RidingCard(shown: shown("highlight"), maxSize: sizes.range).ridingWeight(1)
+                    tiles(sizes.tiles).ridingWeight(1)
                     if s.chipsOn { RidingChipRow(model: model, spots: RidingFrames.HALO_CHIPS) }
                 }
-                .ridingWeight(1.15)
+                .ridingWeight(1.15).ridingGap(Gap.readings)
             }
         } else {
-            RidingWeights(spacing: 8) {
+            RidingWeights {
                 ring.ridingWeight(3.3)
-                RidingCell(shown: shown("highlight"), maxSize: 76).ridingWeight(1.25)
-                tiles(56).ridingWeight(1.25)
-                if !strip.isEmpty { RidingStrip(readings: strip.map(shown), contents: strip.map { s.spots[$0] }).ridingWeight(0.62) }
-                RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(1.05)
-                if s.chipsOn { RidingChipRow(model: model, spots: RidingFrames.HALO_CHIPS) }
+                RidingCell(shown: shown("highlight"), maxSize: 76).ridingWeight(1.25).ridingGap(Gap.range)
+                tiles(56).ridingWeight(1.25).ridingGap(Gap.tiles)
+                if !strip.isEmpty {
+                    RidingStrip(readings: strip.map(shown), contents: strip.map { s.spots[$0] }).ridingWeight(0.62).ridingGap(Gap.strip)
+                }
+                RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(1.05).ridingGap(Gap.power)
+                if s.chipsOn { RidingChipRow(model: model, spots: RidingFrames.HALO_CHIPS).ridingGap(Gap.chips) }
             }
         }
     }
@@ -436,7 +481,8 @@ struct RidingHalo: View {
             let side = min(g.size.width, g.size.height)
             let top = (g.size.height - side) / 2
             ZStack(alignment: .topLeading) {
-                RidingRing(share: s.ringShare, maxShare: s.ringMaxShare, color: RidingColors.ringColor(s.ringTone))
+                RidingRing(share: s.ringShare, maxShare: s.ringMaxShare, averageShare: s.ringAverageShare, color: RidingColors.ringColor(s.ringTone),
+                           gradient: s.ringTone == .text, input: RidingHalo.glide(s))
                     .frame(width: side, height: side)
                     .position(x: g.size.width / 2, y: top + side / 2)
                 RidingNumber(shown: shown("big") ?? RidingShown(), maxSize: 150, unitBelow: true, centered: true,
@@ -458,6 +504,13 @@ struct RidingHalo: View {
         .ridingLearningTap(shown("big"), hook: learningHook)
     }
 
+    /// What the ring glides to (Ring.show): power followed with its sign (regen as a negative share), speed and battery
+    /// retargeted on each new sample.
+    static func glide(_ s: RidingSnapshot) -> GaugeInput {
+        GaugeInput(present: s.ringPresent, value: s.ringRegen ? -Double(s.ringShare) : Double(s.ringShare), sampleMs: s.ringSampleMs,
+                   intervalMs: s.ringIntervalMs, follows: s.ringFollows)
+    }
+
     /// What VoiceOver reads for the ring: the big reading, then its caption (this ride's max, the last speed, or the
     /// battery said with its name), as Android's caption is its own TalkBack item.
     static func spoken(_ big: RidingShown?, _ s: RidingSnapshot) -> String {
@@ -475,46 +528,6 @@ struct RidingHalo: View {
             }
         }
         .ridingNameGroup()
-    }
-}
-
-/// Halo's ring: a 270° track from 135°, filled to the speed's share (RidingFrames.ringAngle), the ride's max marked by a
-/// dot; the stroke .065 of the ring's size (Ring.onDraw).
-struct RidingRing: View {
-    let share: Float
-    var maxShare: Float = -1
-    var color: Color = VoltPalette.accent
-    var body: some View {
-        GeometryReader { g in
-            let s = min(g.size.width, g.size.height)
-            let stroke = s * 0.065
-            let start = Double(RidingFrames.RING_START_DEG), end = Double(RidingFrames.ringAngle(share))
-            let full = Double(RidingFrames.RING_START_DEG + RidingFrames.RING_SWEEP_DEG)
-            let r = s / 2 - stroke
-            ZStack {
-                RidingArc(from: start, to: full, inset: stroke).stroke(VoltPalette.surface, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
-                if share > 0 {
-                    RidingArc(from: start, to: end, inset: stroke).stroke(color, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
-                }
-                if maxShare >= 0 {
-                    let a = Double(RidingFrames.ringAngle(maxShare)) * .pi / 180
-                    Circle().fill(Color.white).frame(width: stroke * 0.4, height: stroke * 0.4)
-                        .position(x: g.size.width / 2 + r * cos(a), y: g.size.height / 2 + r * sin(a))
-                }
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-struct RidingArc: Shape {
-    let from: Double, to: Double
-    var inset: CGFloat = 8
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let r = min(rect.width, rect.height) / 2 - inset
-        p.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: r, startAngle: .degrees(from), endAngle: .degrees(to), clockwise: false)
-        return p
     }
 }
 
@@ -573,7 +586,8 @@ struct RidingTrace: View {
         } else {
             RidingWeights(spacing: 10) {
                 head.ridingWeight(2)
-                chart.ridingWeight(2.5)
+                // RidingScreen.trace upright: the chart 6 under the head, the rest 10 apart.
+                chart.ridingWeight(2.5).ridingGap(RidingChart.HEAD_GAP)
                 RidingCard(shown: shown("highlight"), maxSize: 72).ridingWeight(1.25)
                 tiles(56).ridingWeight(1.25)
                 RidingStoppedOver(model: model) { RidingPowerReadout(snapshot: s) }.ridingWeight(1.05)
@@ -587,11 +601,16 @@ struct RidingTrace: View {
 /// VoiceOver hears what it shows (TraceView's riding_trace_description), whichever lines it draws.
 struct RidingChart: View {
     static var spoken: String { TextCatalog.string("riding_trace_description") }
+    /// A lone point's dot and the newest speed's dot (TraceView.onDraw: 2.5 and 5 dp radii).
+    static let LONE_RADIUS: CGFloat = 2.5, NOW_RADIUS: CGFloat = 5
+    /// The key's and the time axis's text size (labelSp(14)), and the chart's gap under Trace's head upright.
+    static let TEXT_SIZE: CGFloat = 14, HEAD_GAP: CGFloat = 6
+    static func dot(_ c: CGPoint, _ r: CGFloat) -> CGRect { CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r) }
     let snapshot: RidingSnapshot
     let content: String
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
-        let font = RidingType.uiFont(.medium, 13, typeSize)
+        let font = RidingType.uiFont(.medium, RidingChart.TEXT_SIZE, typeSize)
         let showsSpeed = content != RidingLayout.TRACE_POWER, showsPower = content != RidingLayout.TRACE_SPEED
         Canvas { context, size in
             let pad: CGFloat = 14
@@ -632,7 +651,7 @@ struct RidingChart: View {
                 for run in RidingFrames.runs(points) {
                     if run.count == 1, let p = run.first {
                         let c = point(p, y(p))
-                        context.fill(Path(ellipseIn: CGRect(x: c.x - 2, y: c.y - 2, width: 4, height: 4)), with: .color(color))
+                        context.fill(Path(ellipseIn: RidingChart.dot(c, RidingChart.LONE_RADIUS)), with: .color(color))
                         continue
                     }
                     var path = Path()
@@ -641,7 +660,6 @@ struct RidingChart: View {
                 }
             }
             let zero = plotTop + CGFloat(RidingFrames.TRACE_ZERO) * plotH
-            context.fill(Path(CGRect(x: pad, y: zero, width: plotW, height: 1)), with: .color(VoltPalette.outline))
             if showsPower {
                 // Power as areas from the zero line (TraceView.area): draw in the accent above it, regen in the key's
                 // green below it, and a part whose direction isn't confirmed in muted grey; each run split where that changes.
@@ -663,7 +681,7 @@ struct RidingChart: View {
                         } else {
                             var above = context
                             above.clip(to: Path(CGRect(x: pad, y: plotTop, width: plotW, height: zero - plotTop)))
-                            above.fill(area, with: .linearGradient(Gradient(colors: [VoltPalette.accent.opacity(220.0 / 255), VoltPalette.accent.opacity(70.0 / 255)]),
+                            above.fill(area, with: .linearGradient(Gradient(colors: [VoltPalette.accent.opacity(220.0 / 255), RidingGaugeColors.accentDeep.opacity(70.0 / 255)]),
                                                                     startPoint: CGPoint(x: 0, y: plotTop), endPoint: CGPoint(x: 0, y: zero)))
                             var below = context
                             below.clip(to: Path(CGRect(x: pad, y: zero, width: plotW, height: plotTop + plotH - zero)))
@@ -672,10 +690,17 @@ struct RidingChart: View {
                         from = i
                     }
                 }
+                // The zero line over the areas, on a chart that shows power.
+                context.fill(Path(CGRect(x: pad, y: zero - 0.5, width: plotW, height: 1)), with: .color(VoltPalette.outline))
             }
             if showsSpeed {
                 let units = UnitPreferences.units()
-                runs(snapshot.speedTrace, y: { RidingFrames.speedY($0.value, snapshot.ringTop, units) }, color: VoltPalette.text)
+                let y: (RidingValues.TracePoint) -> Float = { RidingFrames.speedY($0.value, snapshot.ringTop, units) }
+                runs(snapshot.speedTrace, y: y, color: VoltPalette.text)
+                // The newest speed as a dot, where the line ends now.
+                if let last = snapshot.speedTrace.last {
+                    context.fill(Path(ellipseIn: RidingChart.dot(point(last, y(last)), RidingChart.NOW_RADIUS)), with: .color(VoltPalette.text))
+                }
             }
         }
         .background(RoundedRectangle(cornerRadius: 20).fill(VoltPalette.surface))

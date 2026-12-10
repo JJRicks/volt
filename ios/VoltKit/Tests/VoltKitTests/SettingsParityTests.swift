@@ -87,11 +87,12 @@ final class SettingsParityTests: XCTestCase {
             XCTAssertEqual(AppLanguages.inProgress(statuses), p["inProgress"] as? [Int], name)
             XCTAssertEqual(AppLanguages.offered(statuses), p["offered"] as? Bool, name)
         }
-        // Today's iPhone: English is the one finished language; the other ten are In progress.
-        XCTAssertEqual(AppLanguages.choices(AppLanguages.iosStatuses()), [0])
-        XCTAssertEqual(AppLanguages.inProgress(AppLanguages.iosStatuses()).count, 10)
-        // English only today: no Language row on the iPhone (LanguageSheet.offered).
-        XCTAssertFalse(AppLanguages.offered())
+        // Today's iPhone: every language is finished, with Android's statuses (English stable, the ten beta).
+        XCTAssertEqual(AppLanguages.iosStatuses(), AppLanguages.androidStatuses)
+        XCTAssertEqual(AppLanguages.choices(AppLanguages.iosStatuses()), Array(0..<11))
+        XCTAssertEqual(AppLanguages.inProgress(AppLanguages.iosStatuses()), [])
+        // A language beside English ships, so Settings has its Language row (LanguageSheet.offered).
+        XCTAssertTrue(AppLanguages.offered())
     }
 
     func testLanguageValues() throws {
@@ -165,9 +166,17 @@ final class SettingsParityTests: XCTestCase {
 
     func testShownLanguage() {
         // Only finished languages are shown; a stored unfinished one (an Android restore) shows English and keeps its value.
-        XCTAssertEqual(AppLanguages.shown(choice: "de"), TextCatalog.enabledLanguages.contains("de") ? "de" : "en")
-        XCTAssertEqual(AppLanguages.shown(choice: "", preferred: ["de-DE", "en-US"]), TextCatalog.enabledLanguages.contains("de") ? "de" : "en")
+        XCTAssertEqual(AppLanguages.shown(choice: "de"), "de")
+        XCTAssertEqual(AppLanguages.shown(choice: "xx"), "en", "a tag Volt doesn't know (a newer Android's) shows English")
+        XCTAssertEqual(AppLanguages.shown(choice: "", preferred: ["de-DE", "en-US"]), "de")
         XCTAssertEqual(AppLanguages.shown(choice: "", preferred: ["xx"]), "en")
+        XCTAssertEqual(AppLanguages.shown(choice: "", preferred: ["zh-Hans-CN", "fr-CA", "en-US"]), "fr", "the first language Volt has")
+        // Android's resources: values-pt-rBR for Brazil, values-pt (pt-PT) for every other Portuguese.
+        XCTAssertEqual(AppLanguages.shown(choice: "", preferred: ["pt-BR"]), "pt-BR")
+        XCTAssertEqual(AppLanguages.shown(choice: "", preferred: ["pt-PT"]), "pt-PT")
+        XCTAssertEqual(AppLanguages.shown(choice: "", preferred: ["pt-AO"]), "pt-PT")
+        XCTAssertEqual(AppLanguages.shown(choice: "", preferred: ["es-MX"]), "es")
+        XCTAssertEqual(AppLanguages.shown(choice: "", preferred: ["en-GB", "de-DE"]), "en")
         XCTAssertEqual(AppLanguages.systemName(Locale(identifier: "de_DE")), "Deutsch")
         XCTAssertEqual(AppLanguages.systemName(Locale(identifier: "en_US")), "English")
     }

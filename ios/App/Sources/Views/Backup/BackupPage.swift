@@ -1,5 +1,6 @@
 // Back up & restore's page (BackupActivity): one scrolling column with the heading, the step's content, the status line
-// (announced when it changes), the progress, the step's button and Close Volt, as Android lays it out. The page covers
+// (announced when it changes), the progress (a bar with the step and its count while a restore's file is opened,
+// compared or restored: RestoreBarView), the step's button and Close Volt, as Android lays it out. The page covers
 // the app while it is open; closing it builds the app's model again (BackupFlow, AppSession).
 import SwiftUI
 import UniformTypeIdentifiers
@@ -17,6 +18,11 @@ extension VoltType {
 }
 
 struct BackupPage: View {
+    /// The bottom button and its confirmation's title. Android's say "Close Volt" because its process ends so the next
+    /// start reads the new data; on the iPhone Volt stays open: the page closes and the app's model is built again
+    /// (BackupFlow.close, AppSession.restart), so the button says what it does, Close, and the title names the page.
+    static var closeButton: String { L.close }
+    static var closeConfirmTitle: String { L.backupCloseTitle }
     @ObservedObject var flow: BackupFlow
     @State private var password = ""
     @State private var repeated = ""
@@ -50,12 +56,18 @@ struct BackupPage: View {
         .fileMover(isPresented: $flow.saving, file: flow.moving) { result in
             flow.saveFinished(to: try? result.get())
         }
-        .alert(L.backupCloseTitle, isPresented: $flow.confirmingClose) {
+        .alert(Self.closeConfirmTitle, isPresented: $flow.confirmingClose) {
             Button(L.backupStayHere, role: .cancel) {}
             Button(L.close) { flow.close() }
         } message: { Text(L.backupCloseNothingChanged) }
         .onChange(of: flow.status) { _, text in
             if !text.isEmpty { UIAccessibility.post(notification: .announcement, argument: text) }
+        }
+        // Each new step's words, queued behind what VoiceOver is saying (at most every 1.5 s: RestoreBar); never the counts.
+        .onChange(of: flow.bar?.wordsSerial) { _, _ in
+            guard let words = flow.bar?.words.flatMap(RestoreBar.words) else { return }
+            UIAccessibility.post(notification: .announcement,
+                                 argument: NSAttributedString(string: words, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
         }
         .interactiveDismissDisabled(true)
     }
@@ -187,7 +199,7 @@ struct BackupPage: View {
             .accessibilityIdentifier("restore-preview")
             ForEach(flow.reviewNotes, id: \.self) { note in paragraph(note, color: VoltPalette.text, id: "restore-cant-connect") }
             if flow.ownerOnly { paragraph(L.backupOwnerOnlyReview, id: "restore-owner-only") }
-            paragraph(L.backupClosesWhenDone)
+            paragraph(L.backupReloadsWhenDone)
         }
     }
 
@@ -301,7 +313,11 @@ struct BackupPage: View {
                     .padding(.top, 12)
                     .accessibilityIdentifier("backup-status")
             }
-            if flow.busy { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 4) }
+            if flow.busy {
+                // Opening the file, the review and the restore show how far they have got (2.0.9); other waits spin.
+                if let bar = flow.bar { RestoreBarView(bar: bar, status: flow.status, size: flow.sizeText) }
+                else { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 4) }
+            }
             if !flow.terminal, let action { action }
             if !flow.terminal, flow.page == .restore, flow.askingPassword {
                 Button(L.backupChooseAnother) { password = ""; flow.choose() }
@@ -310,8 +326,8 @@ struct BackupPage: View {
                     .accessibilityIdentifier("restore-choose-again")
             }
             if flow.page != .counting || flow.terminal {
-                // Android's Close Volt is a full button like the step's (BackupActivity.footer).
-                Button(L.backupCloseVolt) { flow.requestClose() }
+                // Android's Close Volt is a full button like the step's (BackupActivity.footer); here it says Close.
+                Button(Self.closeButton) { flow.requestClose() }
                     .buttonStyle(VoltPrimaryButtonStyle())
                     .disabled(flow.running)
                     .accessibilityIdentifier("backup-close")

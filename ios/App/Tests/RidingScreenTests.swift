@@ -75,6 +75,11 @@ final class RidingScreenTests: XCTestCase {
         // GPS route off: the record disc starts as Home's Record does (startFromTap), and this simulator's location
         // question would otherwise wait for an answer no test gives.
         settings.set(false, forKey: PrefsRegistry.App.phoneGps.name)
+        // Faster live readings off: these rides are the scooter's pushes; FasterReadingsAppTests has the 0x71 reads, with a
+        // double that answers them as an Ultra X. On (the default while Volt is in front), this double's pushes never
+        // reached the speed, so the stopped controls never showed when this class ran on its own. The full suite passed
+        // only because a NotificationsTests tap had sent Volt to the background, where these reads stop (TestRunGuard).
+        settings.set(false, forKey: PrefsRegistry.App.fasterLiveReadings.name)
         // The record disc asks for notifications from its tap: a stand-in center, never the simulator's real prompt.
         AppModel.makeNoticeCenter = { FakeNoticeCenter() }
         clock = ManualScheduler()
@@ -740,6 +745,53 @@ final class RidingScreenTests: XCTestCase {
         transport.ride(speedTenths: 150); clock.advance(500); settle()
         XCTAssertFalse(host.maybeAutoOpen(app, active: true, covered: false, pageClear: RidingHost.clearForRiding([.settings])))
         XCTAssertTrue(host.maybeAutoOpen(app, active: true, covered: false, pageClear: RidingHost.clearForRiding([.controls])))
+        host.drop()
+    }
+
+    /// #1039 r1 F01: Home's dock sheet (All) is drawn in Home's page, not presented, yet it covers the page while it shows
+    /// (pulled, opening, open, closing, let go: anything but gone), so auto ride mode waits under it as Android's
+    /// maybeAutoOpenRiding waits for !sheetShowing(); once it has gone, the next look may open riding mode.
+    @MainActor
+    func testAutoRideModeWaitsWhileHomesDockSheetShows() {
+        app.rides.autoStartPolicy = AutoStartPolicy()
+        settings.set(true, forKey: AutoStartPolicy.autoRideModeKey)
+        let host = hostOnThisApp()
+        connect()
+        transport.ride(speedTenths: 150); clock.advance(500); settle()
+        var now = 0.0
+        let sheet = WidgetsDockSheet()
+        sheet.drivesFrames = false
+        sheet.clock = { now }
+        sheet.reduceMotion = { false }
+        sheet.layerMoved(CGRect(x: 0, y: 0, width: 375, height: 812), safe: EdgeInsets(top: 50, leading: 0, bottom: 34, trailing: 0))
+        sheet.dockMoved(CGRect(x: 0, y: 812 - 34 - 96, width: 375, height: 96))
+        sheet.bodyMeasured(560)
+        func runSettle() { for _ in 0..<120 where sheet.motion?.settling == true { now += 1.0 / 60; sheet.tick() } }
+        func look() -> Bool { host.maybeAutoOpen(app, active: true, covered: RidingHost.pageCovered(window: false)) }
+        XCTAssertFalse(RidingHost.pageCovered(window: false), "no sheet yet: the page is clear")
+        // The dock's pull.
+        let t0 = Date(), start = CGPoint(x: 100, y: 740)
+        sheet.dockChanged(DockTouch(start: start, at: start, time: t0))
+        sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 100, y: 700), time: t0.addingTimeInterval(0.1)))
+        XCTAssertEqual(sheet.motion?.state, .pulled)
+        XCTAssertFalse(look(), "pulled: covered")
+        sheet.dockEnded(DockTouch(start: start, at: CGPoint(x: 100, y: 500), time: t0.addingTimeInterval(0.5)))
+        XCTAssertEqual(sheet.motion?.state, .opening)
+        XCTAssertFalse(look(), "opening: covered")
+        runSettle()
+        XCTAssertEqual(sheet.motion?.state, .open)
+        XCTAssertFalse(look(), "open: covered")
+        sheet.tapDim()
+        XCTAssertEqual(sheet.motion?.state, .closing)
+        XCTAssertFalse(look(), "closing: covered")
+        sheet.leave()
+        XCTAssertEqual(sheet.motion?.letGo, true)
+        XCTAssertFalse(look(), "let go, still closing: covered")
+        XCTAssertTrue(RidingHost.pageCovered(window: true), "the window's own cover still counts")
+        runSettle()
+        XCTAssertFalse(sheet.handed)
+        XCTAssertFalse(RidingHost.pageCovered(window: false), "gone: the page is clear again")
+        XCTAssertTrue(look(), "the next look opens riding mode")
         host.drop()
     }
 

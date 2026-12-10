@@ -35,6 +35,8 @@ final class ReduceMotionTests: XCTestCase {
         ("Widgets/WidgetsGrid.swift", ".animation(motion, value: editor.revision)", "motion is nil with Reduce Motion"),
         ("LockBar.swift", "@GestureState(resetTransaction: Transaction(animation: .timingCurve(0.2, 0, 0, 1, duration: 0.18)))",
          "the bar's .transaction drops the animation with Reduce Motion (#883 r1 F02)"),
+        ("ChargingHero.swift", "withAnimation(ChargeTimeTileMotion.animation(from: from, to: to)) { timeProgress = to }",
+         "runTime settles the time tile at once with Reduce Motion, two lines above (ChargeTimeTile.animateToGoal)"),
     ]
 
     /// Every withAnimation, .animation(_:value:) and Transaction(animation:) in the views reads Reduce Motion: on its own line (reduceMotion,
@@ -87,7 +89,8 @@ final class ReduceMotionTests: XCTestCase {
             ("Service/MaintenanceSheets.swift", "VoltMotion.animate(reduce: reduceMotion) { earlier = true }"),
             ("Home/PageConnectionLineView.swift", ".voltAnimation(.easeInOut(duration: 0.22), value: shown)"),
             ("Battery/KeepOnViews.swift", ".voltAnimation(.easeInOut(duration: 0.25), value: showing)"),
-            ("ChargingHero.swift", "VoltMotion.animate(reduce: reduceMotion, .easeInOut(duration: 0.2)) { switchTime() }"),
+            // The time tile's switch (RC1, C09): Reduce Motion lands it at once, as Android's animateToGoal with animations off.
+            ("ChargingHero.swift", "if reduceMotion || !onScreen { settleTime(at: timeSwitch.target); return }"),
         ]
         for (file, snippet) in expected {
             let text = try String(contentsOf: views.appendingPathComponent(file), encoding: .utf8)

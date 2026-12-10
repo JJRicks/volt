@@ -210,6 +210,25 @@ final class ControlsTests: XCTestCase {
 
     /// Option names in the shown language and Android's short words on the rows: "Scooter display units" with
     /// "Miles" or "Kilometers"; the Line and Star pages' "Pattern" and "Color".
+    /// A language switch reaches the published rows when they are made again (AppModel.languageChanged publishes them
+    /// at once): the lock duration's name and its warning in the new language, never the language the catalogue was
+    /// first read in (#1036 r1 F08).
+    func testALanguageSwitchRewordsTheControlsAndTheLockWarning() throws {
+        let (c, _) = simulation()
+        defer { TextCatalog.chosenLanguage = AppLanguages.english; c.publishControls() }
+        let english = try XCTUnwrap(row(c, "lock_expiry"))
+        XCTAssertEqual(english.label, TextCatalog.render("controls_feature_lock_expiry", language: "en"))
+        XCTAssertEqual(english.explanation, TextCatalog.render("controls_feature_lock_expiry_about", language: "en"))
+        TextCatalog.chosenLanguage = "de"
+        c.publishControls()
+        let german = try XCTUnwrap(row(c, "lock_expiry"))
+        XCTAssertEqual(german.label, TextCatalog.render("controls_feature_lock_expiry", language: "de"))
+        XCTAssertEqual(german.explanation, TextCatalog.render("controls_feature_lock_expiry_about", language: "de"))
+        XCTAssertNotEqual(german.explanation, english.explanation)
+        // What is sent is unchanged: the same choices, the same values.
+        XCTAssertEqual(german.options.map(\.value), english.options.map(\.value))
+    }
+
     func testRowsUseAndroidsShortWords() throws {
         let (c, _) = simulation()
         do {

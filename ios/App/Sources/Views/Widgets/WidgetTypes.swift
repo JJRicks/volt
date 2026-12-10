@@ -321,8 +321,8 @@ struct SettingTile: View {
         var short: String? = nil
         /// Its readback has no words: VoiceOver hears ", unreadable value" after its name (#941 F02).
         var unreadable = false
-        /// A labelled sentinel the resolver won't change from (#979 F06, QuickAccessActions.sentinelRefused): muted, no lead
-        /// accent, at 65%, and VoiceOver hears the Controls row's words after the value (refusedNote).
+        /// A labelled sentinel the resolver won't change from (#979 F06, QuickAccessActions.sentinelRefused): muted words, no
+        /// lead accent, and VoiceOver hears the Controls row's words after the value (refusedNote).
         var refusedNote: String? = nil
         var refused: Bool { refusedNote != nil }
     }
@@ -396,16 +396,22 @@ struct SettingTile: View {
     /// here; #941 F03: a value such as "Dual motor" gets that last step before anything is cut).
     static let valueSizes: [CGFloat] = [19, 17.5, 16, 14.5, 13.5, 19 * 12 / 18]
 
-    /// QuickAccessGrid.measureTile: a toggle tile's power cue gives way when its value (full, else short) doesn't fit at
-    /// the floor size beside it, so the words get the room before an ellipsis does (#941 F03). Other tiles keep their
-    /// chevron. `width` is the tile's own width (0 before it's measured: the cue stays).
+    /// QuickAccessGrid.measureTile: a tile narrower than cueMinWidth (times the text scale, at least 1) has no cue, its
+    /// chevron or power cue (Android's icon GONE), so at 320 pt with four tiles a value such as the charge limit's "80%"
+    /// gets the room instead of an ellipsis (P4, port I). A wider toggle tile's power cue gives way when its value (full,
+    /// else short) doesn't fit at the floor size beside it, so the words get the room before an ellipsis does (#941
+    /// F03); a wider chevron tile keeps its chevron. `width` is the tile's own width (0 before it's measured: the cue stays).
     static func showsCue(width: CGFloat, toggle: Bool, full: String, short: String?, type: DynamicTypeSize) -> Bool {
-        guard toggle, width > 0 else { return true }
+        guard width > 0 else { return true }
+        if width < cueMinWidth * max(1, WidgetsGrid.textScale(type)) { return false }
+        guard toggle else { return true }
         let font = VoltTypeSpec(.bold, valueSizes.last!, .title3).uiFont(type)
         let room = width - 2 * 14 - 28 - 8
         let words = [full] + (short.map { [$0] } ?? [])
         return words.contains { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) <= room }
     }
+    /// QuickAccessGrid.measureTile: a tile shows its cue from 110 dp wide (times max(1, ui.textScale × fontScale)).
+    static let cueMinWidth: CGFloat = 110
     struct Rung: Hashable { let words: String; let size: CGFloat }
     /// Every size of the full value, then every size of the short one.
     static func rungs(_ full: String, _ short: String?) -> [Rung] {
@@ -450,26 +456,13 @@ struct SettingTile: View {
         let highlight = lead && l.live && !l.refused
         let ink: Color = highlight ? .white : l.live && !l.refused ? VoltPalette.text : VoltPalette.muted
         Button(action: tap) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    ViewThatFits(in: .horizontal) {
-                        Text(SettingTile.label(entry)).lineLimit(1).fixedSize()
-                        WidgetGlyph(key: entry.icon, size: 15)
-                    }
-                    .font(VoltTypeSpec(.regular, 14, .subheadline).font)
-                    .foregroundStyle(highlight ? Color.white.opacity(0.86) : VoltPalette.muted)
-                    SettingTileValue(full: l.value, short: l.short).foregroundStyle(ink)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if l.toggle && SettingTile.showsCue(width: width, toggle: true, full: l.value, short: l.short, type: typeSize) {
-                    Image(systemName: "power").font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(l.on && l.available ? VoltPalette.accentText : VoltPalette.muted)
-                        .frame(width: 28, height: 28).overlay(Circle().strokeBorder(VoltPalette.muted.opacity(0.6), lineWidth: 1))
-                } else if !l.toggle {
-                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
-                }
+            // QuickAccessGrid.measureTiles: a tile keeps to its row (the card's cell, so the grid's 10 pt gap stays around
+            // it). 8 pt above and below where the row holds that; a shorter row (a one-row card at the default text size)
+            // takes 3 (tileCompact), and the value steps down its ladder to the room left under the label.
+            ViewThatFits(in: .vertical) {
+                tileBody(l, highlight: highlight, ink: ink, vertical: SettingTile.verticalPadding)
+                tileBody(l, highlight: highlight, ink: ink, vertical: SettingTile.compactVerticalPadding)
             }
-            .padding(.horizontal, 14).padding(.vertical, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -478,12 +471,43 @@ struct SettingTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // QuickAccessGrid: the refused tile at 65%, as a blocked charge control's.
-        .opacity(l.refused ? 0.65 : 1)
+        // A refused tile is drawn whole, its words muted (above): QuickAccessGrid's tiles never take the 65% that its
+        // circles and squares take (#1018 review).
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(SettingTile.spokenName(entry) + (l.unreadable ? TextCatalog.string("dashboard_model_tile_desc_unreadable") : ""))
         .accessibilityValue(SettingTile.spokenValue(l))
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// QuickAccessGrid.measureTile's padding above and below: 8, or 3 in a row too short for that (tileCompact).
+    static let verticalPadding: CGFloat = 8
+    static let compactVerticalPadding: CGFloat = 3
+
+    /// The name over the value, and the toggle's cue or the chevron, at `vertical` above and below. The name at a
+    /// reading's name size (QuickAccessGrid's tile label: 12.5 sp, as a reading tile's), straight above the value with no
+    /// gap between the two lines (the label and the value in one LinearLayout).
+    private func tileBody(_ l: Look, highlight: Bool, ink: Color, vertical: CGFloat) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
+                ViewThatFits(in: .horizontal) {
+                    Text(SettingTile.label(entry)).lineLimit(1).fixedSize()
+                    WidgetGlyph(key: entry.icon, size: 15)
+                }
+                .font(VoltType.readingLabel.font)
+                .foregroundStyle(highlight ? Color.white.opacity(0.86) : VoltPalette.muted)
+                SettingTileValue(full: l.value, short: l.short).foregroundStyle(ink)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            let cue = SettingTile.showsCue(width: width, toggle: l.toggle, full: l.value, short: l.short, type: typeSize)
+            if cue && l.toggle {
+                Image(systemName: "power").font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(l.on && l.available ? VoltPalette.accentText : VoltPalette.muted)
+                    .frame(width: 28, height: 28).overlay(Circle().strokeBorder(VoltPalette.muted.opacity(0.6), lineWidth: 1))
+            } else if cue {
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, vertical)
     }
 }
 
@@ -495,7 +519,9 @@ struct SettingTileValue: View {
     let short: String?
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
+        // Across and down: the largest rung as wide as the line and as tall as the room under the name (measureTile's
+        // room: the row less the padding and the label).
+        ViewThatFits(in: [.horizontal, .vertical]) {
             ForEach(SettingTile.rungs(full, short), id: \.self) { rung in
                 Text(rung.words).font(VoltTypeSpec(.bold, rung.size, .title3).font).lineLimit(1).fixedSize()
             }
@@ -698,15 +724,13 @@ struct NoteWidget: View {
 
 /// Where a note card's note is drawn (Android's subtitle, tagged EDIT_ACTION): while editing, a tap there opens the note's
 /// editor, the one control of a card's content that stays on (Tile.disableInputs). With it, where the editor's controls
-/// are drawn (their squares and the corner's round disc, not their larger touch areas): over the note only those keep
-/// their taps (#927 r1 F01), and the card's scrolling body, the only part of a long note that shows (#932 F02).
+/// are drawn (their squares and the corner's L, not their larger touch areas): over the note only those keep their taps
+/// (#927 r1 F01), and the card's scrolling body, the only part of a long note that shows (#932 F02).
 struct WidgetNoteTarget: PreferenceKey {
     struct Value {
         var note: Anchor<CGRect>? = nil
-        /// The editor bar's drawn squares.
+        /// The editor bar's drawn squares and the resize corner's L (WidgetCornerHandle.drawn).
         var drawn: [Anchor<CGRect>] = []
-        /// The corner's drawn round disc (the resize handle): its hole is the circle, not its square (#932 F01).
-        var round: [Anchor<CGRect>] = []
         /// The card's scrolling body (Tile's viewport), where the note shows.
         var viewport: Anchor<CGRect>? = nil
     }
@@ -716,7 +740,6 @@ struct WidgetNoteTarget: PreferenceKey {
         if value.note == nil { value.note = next.note }
         if value.viewport == nil { value.viewport = next.viewport }
         value.drawn += next.drawn
-        value.round += next.round
     }
 
     /// The note's tap area in the card (`card`: its bounds): the note at least 48 pt wide (#927 r1 F02), within the card,
@@ -730,12 +753,12 @@ struct WidgetNoteTarget: PreferenceKey {
         return r.intersection(bound)
     }
 
-    /// The target's shape in its own coordinates (`place`'s origin at zero): the whole place but the controls drawn over
-    /// it, a square's hole square and a disc's round, so a tap on a drawn control goes to that control and any other tap
-    /// on the note opens the note.
+    /// The target's shape in its own coordinates (`place`'s origin at zero): the whole place but a square hole where each
+    /// control is drawn over it, so a tap on a drawn control goes to that control and any other tap on the note opens the
+    /// note.
     /// Each hole is cut to the place first, a hair inside its edge, and wound the other way round from the place's
-    /// outline, so the even-odd and the non-zero rule both leave it out; a disc is a polygon (discOutline).
-    static func shape(place: CGRect, drawn: [CGRect], round: [CGRect] = []) -> Path {
+    /// outline, so the even-odd and the non-zero rule both leave it out.
+    static func shape(place: CGRect, drawn: [CGRect]) -> Path {
         let local = CGRect(origin: .zero, size: place.size)
         let room = local.insetBy(dx: holeMargin, dy: holeMargin)
         // The place clockwise on screen (y down): top left, top right, bottom right, bottom left.
@@ -752,27 +775,7 @@ struct WidgetNoteTarget: PreferenceKey {
                            CGPoint(x: hole.maxX, y: hole.maxY), CGPoint(x: hole.maxX, y: hole.minY)])
             path.closeSubpath()
         }
-        for d in round {
-            let disc = d.offsetBy(dx: -place.minX, dy: -place.minY)
-            let inside = disc.intersection(room)
-            guard !inside.isNull, inside.width > 0.5, inside.height > 0.5 else { continue }
-            path.addLines(discOutline(disc, within: room))
-            path.closeSubpath()
-        }
         return path
-    }
-
-    /// The disc's outline as 64 points, anticlockwise on screen, each kept inside `bounds` (a convex outline held to a
-    /// rectangle this way is the part of it inside). The points sit half a step off the disc's middle row and column: on
-    /// the iPhone, Path.contains miscounts a point level with an outline's corner, and a tap level with the disc's centre
-    /// is the likely one (a plain ellipse has its segment ends there, and read its own centre as outside the hole).
-    static func discOutline(_ disc: CGRect, within bounds: CGRect) -> [CGPoint] {
-        (0..<64).map { (i: Int) -> CGPoint in
-            let angle: CGFloat = -(CGFloat(i) + 0.5) / 64 * 2 * .pi
-            let x: CGFloat = disc.midX + disc.width / 2 * cos(angle)
-            let y: CGFloat = disc.midY + disc.height / 2 * sin(angle)
-            return CGPoint(x: min(max(x, bounds.minX), bounds.maxX), y: min(max(y, bounds.minY), bounds.maxY))
-        }
     }
 
     /// How far inside the place's edge a hole stops (pt): far below a finger's size.

@@ -203,34 +203,26 @@ struct MapSettingsSheet: View {
         let options: [(label: String, value: String)] = [(L.off, "off"), (AppleMaps.providerName, "apple")]
         let choice = Binding<String>(get: { AppleMaps.choice(rideMapsOn: maps.rideMapsOn) == 1 ? "apple" : "off" },
                                      set: { picked in asking = maps.setRideMaps(picked == "apple") })
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                    UnitsField(title: L.mapsOnlineMap, options: options, selection: choice)
-                        .accessibilityIdentifier("map-settings-provider")
-                    SettingsGroup {
-                        SettingsToggleRow(title: L.mapsJustBack, isOn: Binding(get: { maps.cardOn }, set: { askingCard = maps.setCard($0) }))
-                    }
-                    .accessibilityIdentifier("map-settings-just-back")
-                    // Its own consent step, on its own view (one alert per view).
-                    .mapConsent($askingCard) { maps.approveCard() }
-                    if maps.darkMapShown {
-                        SettingsGroup {
-                            SettingsToggleRow(title: L.mapsDarkMap, isOn: Binding(get: { maps.dark(scheme) }, set: { maps.setDark($0) }))
-                        }
-                        .accessibilityIdentifier("map_settings_style")
-                    }
-                }
-                .padding(.horizontal, VoltMetrics.pageSide)
-                .padding(.vertical, 12)
+        // MapPreferences.show: Android's dialog (its 22 sp title, the controls, Done at its foot) as Volt's dialog sheet,
+        // only as tall as what it holds.
+        VoltSheet(title: L.mapsSettingsTitle, roundClose: false, titleType: VoltType.sheetTitleLarge) {
+            UnitsField(title: L.mapsOnlineMap, options: options, selection: choice)
+                .accessibilityIdentifier("map-settings-provider")
+            SettingsGroup {
+                SettingsToggleRow(title: L.mapsJustBack, isOn: Binding(get: { maps.cardOn }, set: { askingCard = maps.setCard($0) }))
             }
-            .background(VoltPalette.background.ignoresSafeArea())
-            .navigationTitle(L.mapsSettingsTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(VoltPalette.background, for: .navigationBar)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.done) { dismiss() } } }
+            .accessibilityIdentifier("map-settings-just-back")
+            // Its own consent step, on its own view (one alert per view).
+            .mapConsent($askingCard) { maps.approveCard() }
+            if maps.darkMapShown {
+                SettingsGroup {
+                    SettingsToggleRow(title: L.mapsDarkMap, isOn: Binding(get: { maps.dark(scheme) }, set: { maps.setDark($0) }))
+                }
+                .accessibilityIdentifier("map_settings_style")
+            }
+        } bottom: {
+            VoltDialogButtons(positive: (L.done, "map-settings-done", { dismiss() }))
         }
-        .presentationDetents([.medium, .large])
         .mapConsent($asking) { maps.approve() }
     }
 }

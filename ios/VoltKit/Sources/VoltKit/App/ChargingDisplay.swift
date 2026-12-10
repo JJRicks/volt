@@ -90,9 +90,9 @@ public struct ChargingDisplay: Equatable, Sendable {
         guard let estimate, estimate.charging else { return nil }
         let level = level.flatMap { $0.isFinite ? chMax(0, chMin(100, $0)) : nil }
         let hasLimit = estimate.targetPercent.map { $0 < 100 } ?? false
-        let normal = hasLimit ? ChargingText.chargingLimit(JavaFormat.fixed(estimate.targetPercent!, 0)) : ChargingText.charging
+        let normal = hasLimit ? ChargingText.chargingLimit(Fmt.decimal(.us, estimate.targetPercent!, 0)) : ChargingText.charging
         let kind = ChargingPillKind.of(hasLimit: hasLimit, slowed: slowdown.slowed, cause: slowdown.cause)
-        let watts = estimate.inputWatts.map { ChargingText.watts(JavaFormat.fixed($0, 0)) }
+        let watts = estimate.inputWatts.map { ChargingText.watts(Fmt.decimal(.us, $0, 0)) }
 
         // ChargeTimeTile.update.
         let source = ChargeTimeReadings.limitSource(estimate.targetPercent, alertsOffered, alert != nil)
@@ -127,8 +127,8 @@ public struct ChargingDisplay: Equatable, Sendable {
     static func labels(_ target: Double?, noChargeLimit: Bool, plainHundred: Bool = false) -> [String] {
         let target = ChargeTimeReadings.namedTarget(target, noChargeLimit)
         if let target, target < 100 || plainHundred {
-            let name = ChargingText.timeTo(ChargingText.percent(JavaFormat.fixed(target, 0)))
-            return [name, name, ChargingText.timeToCompact(ChargingText.percent(JavaFormat.fixed(target, 0)))]
+            let name = ChargingText.timeTo(ChargingText.percent(Fmt.decimal(.us, target, 0)))
+            return [name, name, ChargingText.timeToCompact(ChargingText.percent(Fmt.decimal(.us, target, 0)))]
         }
         if target == nil { return [ChargingText.timeUncapped, ChargingText.timeUncappedShort, ChargingText.timeUncappedCompact] }
         return [ChargingText.timeFull, ChargingText.timeFullShort, ChargingText.timeFullCompact]

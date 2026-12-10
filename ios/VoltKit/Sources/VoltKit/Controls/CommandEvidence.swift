@@ -98,9 +98,8 @@ public enum CommandEvidence {
         return out
     }
 
-    /// A control's name in the current language (Android's feature.label(), a Msg resolved when shown): the catalogue's
-    /// label is made once, so a light zone's pattern and colours (ScooterCommands.lights) are named again here from the
-    /// zone's own name. nil: a key the catalogue doesn't know.
+    /// A control's name in the current language (Android's feature.label(), a Msg resolved when shown), a light zone's
+    /// pattern and colours (ScooterCommands.lights) named from the zone's own name. nil: a key the catalogue doesn't know.
     static func name(_ key: String) -> String? {
         guard let feature = ScooterCommands.feature(key) else { return nil }
         if let name = ControlsText.featureLabels[key] { return name }

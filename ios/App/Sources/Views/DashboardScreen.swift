@@ -65,6 +65,8 @@ struct DashboardScreen: View {
 
 /// What both looks show, from one connection.
 struct DashboardState {
+    /// The unit setting the readings are shown in ("mi", "km" or "dual").
+    let units: String
     let title: String
     let status: String
     let live: Bool
@@ -117,6 +119,7 @@ struct DashboardState {
     ///   (DashboardScreen.updateStatus: profile.lastConnected, then the newest captured reading). 0: none.
     init(_ c: ScooterConnection, units: String = UnitPreferences.units(), temperature: String = UnitPreferences.temperature(),
          profileLastConnectedMs: Int64 = 0) {
+        self.units = units
         title = c.title
         live = c.phase == .ready
         switch c.phase {

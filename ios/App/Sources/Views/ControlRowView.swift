@@ -239,7 +239,8 @@ struct ControlRowView: View {
         return row.current != nil && row.current == row.onValue
     }
 
-    /// TalkBack's row: its value, then a short state (confirming, the failure, stop to change, the note).
+    /// TalkBack's row: its value, then a short state (confirming, the failure, stop to change, the note); the chip and
+    /// the note lower-cased in English, as Android's (ControlsText.rowStateNote).
     private var spokenState: String {
         let value: String
         // A switch speaks the side it shows: the asked one while its change waits.
@@ -248,9 +249,9 @@ struct ControlRowView: View {
         let shown = row.lastKnown ? ControlsText.lastKnownValue(value) : value
         let state: String
         if row.pending { state = ControlsText.confirmingPart }
-        else if let chip = row.chip { state = ControlsText.stateNote(chip) }
+        else if let chip = row.chip { state = ControlsText.rowStateNote(chip) }
         else if row.parkedBlocked { state = ControlsText.stopPart }
-        else if let note = row.note { state = ControlsText.stateNote(note) }
+        else if let note = row.note { state = ControlsText.rowStateNote(note) }
         else { state = "" }
         return shown + state
     }

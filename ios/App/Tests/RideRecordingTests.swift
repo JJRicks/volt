@@ -185,6 +185,42 @@ final class RideRecordingTests: XCTestCase {
         XCTAssertEqual(model.rides.stop(), .stopped)
     }
 
+    /// A new ride's saved name is dated in Volt's language, not the phone's (DisplayTime.rideName's display locale, as
+    /// RideFormat dates rides): German Volt on an English phone names an October ride "Okt."; English keeps the phone's
+    /// own format (#1036 r1 F02).
+    func testANewRidesNameIsDatedInVoltsLanguage() throws {
+        model.rides.timeZone = { TimeZone(identifier: "UTC")! }
+        model.rides.wallClock = { [unowned self] in 1_791_806_400_000 + self.clock.nowMs } // 12 Oct 2026, 12:00 UTC
+        try openAndConnect()
+        TextCatalog.chosenLanguage = "de"
+        defer { TextCatalog.chosenLanguage = AppLanguages.english }
+        XCTAssertEqual(model.rides.start(), .started)
+        settle { self.model.rides.active != nil }
+        let german = try XCTUnwrap(model.rides.active?.label)
+        XCTAssertTrue(german.contains("Okt"), german)
+        XCTAssertFalse(german.contains("Oct"), german)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+    }
+
+    /// While Volt shows English, a new ride's name is dated as the ride list dates rides (RideFormat's en_US_POSIX), never
+    /// in the phone's language: Volt set to English on a German iPhone saves "Oct 12, 2026", not "12. Okt. 2026". An
+    /// English iPhone's names are unchanged, byte for byte (#1036 r2 F02).
+    func testWhileVoltIsEnglishANewRidesNameIsDatedInEnglish() {
+        TextCatalog.chosenLanguage = AppLanguages.english
+        XCTAssertEqual(RideController.nameLocale.identifier, "en_US_POSIX")
+        let wall: Int64 = 1_791_806_400_000 // 12 Oct 2026, 12:00 UTC
+        let utc = TimeZone(identifier: "UTC")!
+        for use24 in [false, true] {
+            let name = RideNames.defaultName(wallMs: wall, zone: utc, locale: RideController.nameLocale, use24Hour: use24, mode: "Sport")
+            XCTAssertEqual(name, RideNames.defaultName(wallMs: wall, zone: utc, locale: Locale(identifier: "en_US"), use24Hour: use24, mode: "Sport"))
+            XCTAssertTrue(name.hasPrefix("Oct 12, 2026 - "), name)
+        }
+        // Another language shown: its display locale, as before.
+        TextCatalog.chosenLanguage = "de"
+        defer { TextCatalog.chosenLanguage = AppLanguages.english }
+        XCTAssertEqual(RideController.nameLocale, AppSettingsState.displayLocale)
+    }
+
     func testAWholeRideWithAGapLeavesAJournalTheLibraryLists() throws {
         // The journal is also the replay kit's fixture (tests/fixtures/ios-app-ride): a fixed zone in its START row.
         model.rides.timeZone = { TimeZone(identifier: "UTC")! }

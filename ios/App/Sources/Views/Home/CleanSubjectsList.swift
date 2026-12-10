@@ -63,10 +63,19 @@ struct SubjectRow: View {
     let dot: Bool
     @EnvironmentObject private var model: AppModel
     @ScaledMetric(relativeTo: .body) private var tile: CGFloat = 33
+    /// In Widgets Home's All sheet the row opens through the sheet, which closes first (WidgetsDockSheet).
+    @Environment(\.sheetRowOpen) private var sheetRowOpen
 
     var body: some View {
         let title: String = HubPages.title(id) ?? id
-        NavigationLink(value: subject.route) {
+        if let sheetRowOpen {
+            Button { sheetRowOpen(subject.route) } label: { label(title) }.modifier(SubjectRowLook(id: id, title: title, summary: summary))
+        } else {
+            NavigationLink(value: subject.route) { label(title) }.modifier(SubjectRowLook(id: id, title: title, summary: summary))
+        }
+    }
+
+    private func label(_ title: String) -> some View {
             HStack(spacing: 12) {
                 // Android's line glyph (Ui.drawSymbol), 18 pt on the 33 pt raised tile, in the accent's text colour.
                 VoltLineIcon(key: HubPages.icon(id), size: tile * 18 / 33, fallback: CleanSubjectsList.symbol(HubPages.icon(id)))
@@ -89,14 +98,6 @@ struct SubjectRow: View {
             .padding(.vertical, 5)
             .frame(minHeight: 48)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        // While a check is due, the name says so, as the dot does (CleanSubjects.refresh: HubText.dueDescription).
-        .accessibilityLabel(SubjectRow.spokenName(title, due: id == HubPages.service && model.serviceDue()))
-        .accessibilityValue(summary ?? "")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("home-subject-" + id)
     }
 
     static func spokenName(_ title: String, due: Bool) -> String {
@@ -120,5 +121,22 @@ struct SubjectRow: View {
                 }
             }
         }
+    }
+}
+
+/// A subject row's button look and what VoiceOver reads, for its link and for the All sheet's button alike.
+private struct SubjectRowLook: ViewModifier {
+    let id: String, title: String, summary: String?
+    @EnvironmentObject private var model: AppModel
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            // While a check is due, the name says so, as the dot does (CleanSubjects.refresh: HubText.dueDescription).
+            .accessibilityLabel(SubjectRow.spokenName(title, due: id == HubPages.service && model.serviceDue()))
+            .accessibilityValue(summary ?? "")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("home-subject-" + id)
     }
 }

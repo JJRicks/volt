@@ -7,29 +7,12 @@ import Foundation
 public enum RouteMapText {
     // MARK: numbers as Java formats them
 
-    /// String.format(Locale.US, "%+.Nf", value): the sign first (a negative zero keeps its minus, as Java's does).
-    public static func signed(_ value: Double, _ decimals: Int) -> String {
-        if value.isNaN { return "NaN" }
-        let minus = value.sign == .minus
-        if value.isInfinite { return minus ? "-Infinity" : "+Infinity" }
-        return (minus ? "-" : "+") + JavaFormat.fixed(abs(value), decimals)
-    }
+    /// Fmt.signedDecimal(Locale.US, value, N): the sign first (a negative zero keeps its minus, as Java's does), in the
+    /// shown language's separators.
+    public static func signed(_ value: Double, _ decimals: Int) -> String { Fmt.signedDecimal(.us, value, decimals) }
 
-    /// String.format(Locale.US, "%,.Nf", value): grouped thousands, half up.
-    public static func grouped(_ value: Double, _ decimals: Int) -> String {
-        if !value.isFinite { return JavaFormat.fixed(value, decimals) }
-        let minus = value.sign == .minus
-        let text = JavaFormat.fixed(abs(value), decimals)
-        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-        let whole = Array(parts[0])
-        var out = ""
-        for (i, c) in whole.enumerated() {
-            if i > 0 && (whole.count - i) % 3 == 0 { out += "," }
-            out.append(c)
-        }
-        if parts.count > 1 { out += "." + parts[1] }
-        return (minus ? "-" : "") + out
-    }
+    /// Fmt.grouped(Locale.US, value, N): grouped thousands, half up.
+    public static func grouped(_ value: Double, _ decimals: Int) -> String { Fmt.grouped(.us, value, decimals) }
 
     // MARK: the popup (RouteMapView.drawTooltip)
 
@@ -83,8 +66,8 @@ public enum RouteMapText {
 
     static func power(_ watts: Double?) -> String? {
         guard let watts else { return nil }
-        return abs(watts) >= 1000 ? UnitWords.quantity(JavaFormat.fixed(watts / 1000, 2), TextCatalog.string("maps_unit_kilowatt"))
-            : UnitWords.quantity(JavaFormat.fixed(watts, 0), TextCatalog.string("units_watt"))
+        return abs(watts) >= 1000 ? UnitWords.quantity(Fmt.decimal(.us, watts / 1000, 2), TextCatalog.string("maps_unit_kilowatt"))
+            : UnitWords.quantity(Fmt.decimal(.us, watts, 0), TextCatalog.string("units_watt"))
     }
 
     /// "≈+2.5% grade".
@@ -107,11 +90,11 @@ public enum RouteMapText {
     static func speed(_ mps: Double?, units: String) -> String? {
         guard let mps else { return nil }
         let kmh: Double = mps * 3.6, mph: Double = kmh / RideStore.kmPerMile
-        if units == "km" { return UnitWords.quantity(JavaFormat.fixed(kmh, 0), UnitWords.kmh) }
+        if units == "km" { return UnitWords.quantity(Fmt.decimal(.us, kmh, 0), UnitWords.kmh) }
         if units == "dual" {
-            return TextCatalog.string("maps_route_speed_dual", JavaFormat.fixed(mph, 0), UnitWords.mph, JavaFormat.fixed(kmh, 0), UnitWords.kmh)
+            return TextCatalog.string("maps_route_speed_dual", Fmt.decimal(.us, mph, 0), UnitWords.mph, Fmt.decimal(.us, kmh, 0), UnitWords.kmh)
         }
-        return UnitWords.quantity(JavaFormat.fixed(mph, 0), UnitWords.mph)
+        return UnitWords.quantity(Fmt.decimal(.us, mph, 0), UnitWords.mph)
     }
 
     // MARK: the scale chip
@@ -208,7 +191,7 @@ public enum RouteMapText {
         func t(_ key: String) -> String { TextCatalog.string(key) }
         func dash(_ s: String?) -> String { s ?? "—" }
         func accelCell(_ v: Double?) -> String {
-            v.map { UnitWords.quantity(JavaFormat.fixed($0, 2), t("rides_unit_acceleration")) } ?? "—"
+            v.map { UnitWords.quantity(Fmt.decimal(.us, $0, 2), t("rides_unit_acceleration")) } ?? "—"
         }
         let gps = p.speedMps.map { RideHistoryText.speed($0 * 3.6, units: units) } ?? "—"
         let pairs: [(String, String)] = [

@@ -40,7 +40,17 @@ public final class BackupPlanTest {
             keyTiesOntoOneProfile(root);
             replaceInstallFailsPartway(root, source, complete);
             copyCutShortIsRemoved(root);
-            System.out.println("BackupPlanTest: " + checks + " checks passed (profile resolution, merge rules, UUID and clock duplicates, shared destinations, fresh install, charge limit, no-scooter layout, model evidence fields, Home style, estimate tip, Replace after an Add preview)");
+            noRideThisPhoneHasIsWritten(root, complete);
+            oneCopyOfEachRide(root, source, complete);
+            noRoomRefusedBeforeAnyWrite(root, complete);
+            journalVoltDidntWriteIsKeptAside(root);
+            writeBackFailsPartway(root, source, complete);
+            retryBackToOwnScooterChecksRoom(root, complete);
+            replaceRetryCountsOnlyWhatsLeft(root, source, complete);
+            unusualJournalsReserved(root);
+            failedMarkLeavesNoCopy(root, complete);
+            outOfSpaceIsRefusedForSpace();
+            System.out.println("BackupPlanTest: " + checks + " checks passed (profile resolution, merge rules, UUID and clock duplicates, shared destinations, fresh install, charge limit, no-scooter layout, model evidence fields, Home style, estimate tip, Replace after an Add preview, one copy of each ride a review writes)");
         } finally { AppDataArchive.deleteTree(root); }
     }
 
@@ -132,7 +142,8 @@ public final class BackupPlanTest {
      * A merge plan rewriting a ride's journal for another scooter fails part way (2.0.9: the journal moved aside as the
      * kept original, then is written again from it): the plan refuses, the journal is back in its place as the backup held
      * it (same bytes, nothing kept aside for it), the retry plans, and Replace everything still installs the backup's own
-     * files. The failure here is a folder in the rewrite's temporary file's place.
+     * files. The failure here is a folder in the rewrite's temporary file's place. Since #1042 r1 F03's port the retry
+     * keeps no copy of a journal Volt wrote (writing it back gives its bytes): an empty `.written` mark says so.
      */
     private static void rideRewriteFails(File root, byte[] complete) throws Exception {
         BackupTestStore phone = BackupArchiveTest.phone(new File(root, "ride-rewrite-fails"));
@@ -148,7 +159,8 @@ public final class BackupPlanTest {
         check(!new File(prepared.directory, "originals/" + path).exists(), "nothing is kept aside for a journal that went back");
         BackupTestStore.delete(blocker);
         BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
-        check(retry.lines.contains("“Fold UT5” → Phone UT5") && new File(prepared.directory, "originals/" + path).isFile(), "the retry plans and keeps the original aside");
+        check(retry.lines.contains("“Fold UT5” → Phone UT5") && !new File(prepared.directory, "originals/" + path).exists()
+                && new File(prepared.directory, "originals/" + path + ".written").isFile(), "the retry plans and marks the journal written, keeping no second copy");
         check(RideStore.inspectJournal(journal).scooterId.equals(C), "the retry names the chosen scooter");
         BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
         check(stagedHashes(prepared).equals(pristine), "Replace everything after the retry plans on the backup's own files");
@@ -236,9 +248,9 @@ public final class BackupPlanTest {
         List<String> kept = new ArrayList<>();
         for (String folder : new String[]{"rides", "phone-rides", "charge-recordings"}) {
             File[] list = new File(originals, folder).listFiles();
-            if (list != null) for (File f : list) kept.add(folder + "/" + f.getName());
+            if (list != null) for (File f : list) if (!f.getName().endsWith(".written")) kept.add(folder + "/" + f.getName());
         }
-        check(kept.size() >= 2, "fixture: the Add preview kept several journals: " + kept);
+        check(kept.size() >= 2, "fixture: the Add preview kept several journals (the moved charges' copies): " + kept);
         String blocked = kept.get(kept.size() - 1);
         File staged = new File(prepared.data, "files/" + blocked);
         check(staged.delete(), "fixture: the staged journal goes");
@@ -251,11 +263,355 @@ public final class BackupPlanTest {
             String digest = Base64.getEncoder().encodeToString(RideArchive.digest(original.isFile() ? original : new File(prepared.data, "files/" + path)));
             check(digest.equals(pristine.get(path)), "every journal is whole, as the backup held it, either back in the stage or still kept: " + path);
         }
+        // The rides the preview wrote without a copy were written back for their own scooter first (#1042 r1 F03).
+        for (BackupArchive.Recording r : prepared.rides)
+            check(Base64.getEncoder().encodeToString(RideArchive.digest(new File(prepared.data, "files/" + r.path))).equals(pristine.get(r.path)), "every ride is back as the backup held it: " + r.path);
         AppDataArchive.deleteTree(staged);
         BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
         check(stagedHashes(prepared).equals(pristine) && !originals.exists(), "the retry puts every journal back as the backup held it");
         BackupTransaction.apply(phone, retry);
         check(recordingHashes(phone).equals(backup), "and installs exactly the backup's recordings: " + recordingHashes(phone).keySet());
+    }
+
+    /** Every file a stage keeps aside, by its path below the kept folder, with its size. */
+    private static Map<String, Long> aside(BackupArchive.Prepared prepared) {
+        Map<String, Long> out = new TreeMap<>();
+        for (String folder : new String[]{"rides", "phone-rides", "charge-recordings"}) {
+            File[] list = new File(prepared.directory, "originals/" + folder).listFiles();
+            if (list != null) for (File f : list) out.put(folder + "/" + f.getName(), f.length());
+        }
+        return out;
+    }
+    /** Every file's bytes below a folder. */
+    private static long bytes(File folder) {
+        long n = 0; File[] list = folder.listFiles();
+        if (list != null) for (File f : list) n += f.isDirectory() ? bytes(f) : f.length();
+        return n;
+    }
+    /** Each staged recording's file identity (a file written again is a new file), by path below files/. */
+    private static Map<String, String> identities(BackupArchive.Prepared prepared) throws IOException {
+        Map<String, String> result = new TreeMap<>();
+        for (String folder : new String[]{"rides", "phone-rides", "charge-recordings"}) {
+            File[] list = new File(prepared.data, "files/" + folder).listFiles();
+            if (list != null) for (File f : list) result.put(folder + "/" + f.getName(), RideArchive.identity(f));
+        }
+        return result;
+    }
+
+    /**
+     * The same file opened again on a phone it was restored to (the owner's re-restore; #1042 r1 F03, Android's port): the
+     * review writes none of the rides and charges this phone has (each compared by the digest its journal would have),
+     * keeps nothing aside, and counts them as already here; the restore then changes nothing. Before the fix the review
+     * wrote every moved ride again and kept its original beside it: the moved rides' size a second time.
+     */
+    private static void noRideThisPhoneHasIsWritten(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "here"));
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupTransaction.apply(phone, BackupArchive.plan(phone, phone.stage(complete), BackupTestStore.all(), false, chosen));
+        Map<String, String> restored = phone.fileHashes();
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> own = stagedHashes(prepared), ids = identities(prepared);
+        int rides = 0, charges = 0;
+        for (BackupArchive.Recording r : prepared.rides) if (r.readable) rides++;
+        for (BackupArchive.Recording r : prepared.charges) if (r.readable) charges++;
+        check(rides == 3 && charges == 2, "fixture: three rides and two charges, all sent to this phone's scooter: " + rides + "/" + charges);
+        BackupArchive.Plan plan = BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        check(identities(prepared).equals(ids), "no staged file is written: this phone has each one");
+        check(stagedHashes(prepared).equals(own), "every staged file is the backup's own");
+        check(aside(prepared).isEmpty(), "nothing kept aside: " + aside(prepared));
+        check(plan.lines.contains("Rides: 0 new · 3 already here · 0 kept here") && plan.lines.contains("Charges: 0 new · 2 already here · 0 kept here"),
+                "each one is already here, compared as it would be written: " + plan.lines);
+        check(plan.additions.isEmpty(), "nothing to add: " + plan.additions);
+        BackupTransaction.apply(phone, plan);
+        check(phone.fileHashes().equals(restored), "the restore changes nothing");
+    }
+
+    /**
+     * A first merge review onto this phone's scooter writes each moved ride once, in place: no second copy is kept (writing
+     * one back for its own scooter gives the backup's bytes), only each moved charge's small copy; Replace everything
+     * afterwards still installs the backup's own bytes (#1042 r1 F03, Android's port).
+     */
+    private static void oneCopyOfEachRide(File root, BackupTestStore source, byte[] complete) throws Exception {
+        Map<String, String> backup = recordingHashes(source);
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "one-copy"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        long before = bytes(prepared.directory), charges = 0;
+        for (BackupArchive.Recording r : prepared.charges) charges += new File(prepared.data, "files/" + r.path).length();
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        for (BackupArchive.Recording r : prepared.rides) check(RideStore.inspectJournal(new File(prepared.data, "files/" + r.path)).scooterId.equals(C), "written for this phone's scooter: " + r.path);
+        long twice = 0; for (Map.Entry<String, Long> e : aside(prepared).entrySet()) if (e.getKey().startsWith("rides/")) twice += e.getValue();
+        check(twice == 0, "no ride kept twice: " + aside(prepared));
+        long grew = bytes(prepared.directory) - before;
+        check(grew <= charges, "the stage grew by the moved charges' copies at most: " + grew + " > " + charges);
+        BackupArchive.Plan replace = BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(prepared).equals(pristine), "Replace everything plans on the backup's own bytes");
+        BackupTransaction.apply(phone, replace);
+        check(recordingHashes(phone).equals(backup), "and installs exactly the backup's recordings: " + recordingHashes(phone).keySet());
+    }
+
+    /**
+     * Too little free space for the review's writes: refused with the restore's own words before any journal is written or
+     * kept aside; with room, the same review and restore go through (#1042 r1 F03, Android's port).
+     */
+    private static void noRoomRefusedBeforeAnyWrite(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "no-room"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> own = stagedHashes(prepared), ids = identities(prepared);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        phone.usable = BackupTransaction.MARGIN;
+        IOException refused = null;
+        try { BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen); } catch (IOException e) { refused = e; }
+        check(refused instanceof BackupException && ((BackupException) refused).code() == BackupException.Code.NO_SPACE
+                && "Not enough free storage".equals(refused.getMessage()), "refused for space, in the restore's words: " + refused);
+        check(stagedHashes(prepared).equals(own) && identities(prepared).equals(ids), "no journal written");
+        check(aside(prepared).isEmpty(), "nothing kept aside: " + aside(prepared));
+        phone.usable = Long.MAX_VALUE;
+        BackupTransaction.apply(phone, BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen));
+        int onC = 0; for (RideStore.Summary ride : new RideStore(new File(phone.files(), "rides")).list()) if (ride.scooterId.equals(C)) onC++;
+        check(onC == 4, "with room, every ride is restored on the chosen scooter: " + onC);
+    }
+
+    /**
+     * A journal whose bytes aren't its records as Volt writes them (a field quoted that needn't be): writing it back couldn't
+     * give them, so the review keeps it aside, and Replace everything installs it byte for byte. Passes before and after
+     * the fix: the copy is kept where writing back can't give the bytes.
+     */
+    private static void journalVoltDidntWriteIsKeptAside(File root) throws Exception {
+        BackupTestStore source = BackupTestStore.rich(new File(root, "quoted-source"));
+        String path = null;
+        for (File f : Objects.requireNonNull(new File(source.files(), "rides").listFiles())) {
+            if (!f.getName().endsWith(".csv") || !RideStore.inspectJournal(f).scooterId.equals(A)) continue;
+            List<String> lines = new ArrayList<>(Arrays.asList(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).split("\n", -1)));
+            for (int i = 0; i < lines.size(); i++) if (lines.get(i).startsWith("1,START,")) {
+                String[] fields = lines.get(i).split(",", -1); fields[8] = "\"quoted label\""; lines.set(i, String.join(",", fields)); break;
+            }
+            Files.write(f.toPath(), String.join("\n", lines).getBytes(StandardCharsets.UTF_8));
+            check(RideStore.inspectJournal(f).scooterId.equals(A), "fixture: the edited journal still reads");
+            path = "rides/" + f.getName(); break;
+        }
+        check(path != null, "fixture: a ride on A");
+        byte[] complete = source.export(BackupTestStore.all());
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "quoted"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        byte[] own = Files.readAllBytes(new File(prepared.data, "files/" + path).toPath());
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        check(RideStore.inspectJournal(new File(prepared.data, "files/" + path)).scooterId.equals(C), "written for this phone's scooter");
+        check(Objects.equals(aside(prepared).get(path), (long) own.length), "kept aside as the backup held it: " + aside(prepared));
+        BackupArchive.Plan replace = BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(Arrays.equals(Files.readAllBytes(new File(prepared.data, "files/" + path).toPath()), own), "Replace everything plans on its own bytes");
+        BackupTransaction.apply(phone, replace);
+        check(Arrays.equals(Files.readAllBytes(new File(phone.files(), path).toPath()), own), "installed byte for byte");
+    }
+
+    /**
+     * Replace everything after a merge review writes back the rides that review wrote without a copy (#1042 r1 F03), and one
+     * of those writes fails: the plan refuses, every ride is whole (the backup's own bytes, or still the review's rewrite
+     * with its `.written` mark, which writing back gives them from), and the retry installs exactly the backup's
+     * recordings. Too little room for the writes back is refused before any of them. The failure here is a folder in one
+     * write's temporary file's place.
+     */
+    private static void writeBackFailsPartway(File root, BackupTestStore source, byte[] complete) throws Exception {
+        Map<String, String> backup = recordingHashes(source);
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "write-back-fails"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        Map<String, String> reviewed = stagedHashes(prepared);
+        phone.usable = BackupTransaction.MARGIN;
+        IOException refused = null;
+        try { BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap()); } catch (IOException e) { refused = e; }
+        check(refused instanceof BackupException && ((BackupException) refused).code() == BackupException.Code.NO_SPACE, "no room for the writes back: refused for space: " + refused);
+        check(stagedHashes(prepared).equals(reviewed), "and nothing written back or moved");
+        phone.usable = Long.MAX_VALUE;
+        String path = prepared.rides.get(prepared.rides.size() - 1).path;
+        File blocker = new File(prepared.data, "files/" + path + ".mapping");
+        BackupTestStore.file(new File(blocker, "blocker"), "a write back that can't start");
+        rejects(() -> BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap()), "a write back that fails refuses the plan");
+        for (BackupArchive.Recording r : prepared.rides) {
+            File journal = new File(prepared.data, "files/" + r.path), mark = new File(prepared.directory, "originals/" + r.path + ".written");
+            String now = Base64.getEncoder().encodeToString(RideArchive.digest(journal));
+            check(now.equals(pristine.get(r.path)) || (mark.isFile() && RideStore.inspectJournal(journal).scooterId.equals(C)), "every ride is whole: its own bytes, or the review's rewrite, still marked: " + r.path);
+        }
+        int back = 0; for (BackupArchive.Recording r : prepared.rides) if (Base64.getEncoder().encodeToString(RideArchive.digest(new File(prepared.data, "files/" + r.path))).equals(pristine.get(r.path))) back++;
+        check(back == prepared.rides.size() - 1, "fixture: the others were written back, the blocked one wasn't: " + back);
+        BackupTestStore.delete(blocker);
+        BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(prepared).equals(pristine) && !new File(prepared.directory, "originals").exists(), "the retry puts every journal back as the backup held it");
+        BackupTransaction.apply(phone, retry);
+        check(recordingHashes(phone).equals(backup), "and installs exactly the backup's recordings: " + recordingHashes(phone).keySet());
+    }
+
+    private static boolean refusedForSpace(IOException e) {
+        return e instanceof BackupException && ((BackupException) e).code() == BackupException.Code.NO_SPACE && "Not enough free storage".equals(e.getMessage());
+    }
+    private static IOException planFails(BackupTestStore phone, BackupArchive.Prepared prepared, boolean replace, Map<String, String> chosen) {
+        try { BackupArchive.plan(phone, prepared, BackupTestStore.all(), replace, chosen); return null; } catch (IOException e) { return e; }
+    }
+    /** The rides a stage's journals name C for, and the others, by path. */
+    private static Map<String, Boolean> onC(BackupArchive.Prepared prepared) throws IOException {
+        Map<String, Boolean> out = new TreeMap<>();
+        for (BackupArchive.Recording r : prepared.rides) if (r.readable) out.put(r.path, RideStore.inspectJournal(new File(prepared.data, "files/" + r.path)).scooterId.equals(C));
+        return out;
+    }
+
+    /**
+     * A merge review onto this phone's scooter fails partway, and the retry sends the second scooter's ride back to its own
+     * scooter (added as a new one; the first scooter's skipped): the ride the failed review wrote is written back in place,
+     * and that is checked for space first, refused before any write without room (#1054 r1 F01; before, that write
+     * skipped the check). With room, it is the backup's own again, with no mark left.
+     */
+    private static void retryBackToOwnScooterChecksRoom(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "back-to-own"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        String blocked = null, spare = null;
+        for (BackupArchive.Recording r : prepared.rides) { if (r.profile.equals(A) && blocked == null) blocked = r.path; if (r.profile.equals(B)) spare = r.path; }
+        check(blocked != null && spare != null, "fixture: rides on both scooters");
+        File blocker = new File(prepared.directory, "originals/" + blocked + ".mapping");
+        BackupTestStore.file(new File(blocker, "blocker"), "a rewrite that can't start");
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        check(planFails(phone, prepared, false, chosen) != null, "fixture: the review onto this phone's scooter fails partway");
+        BackupTestStore.delete(blocker);
+        check(onC(prepared).get(spare) && !onC(prepared).get(blocked), "fixture: the second scooter's ride was written for C, the blocked one wasn't: " + onC(prepared));
+        Map<String, String> partway = stagedHashes(prepared), ids = identities(prepared);
+        Map<String, String> own = new LinkedHashMap<>(); own.put(A, BackupArchive.SKIP); own.put(B, B);
+        phone.usable = BackupTransaction.MARGIN;
+        IOException refused = planFails(phone, prepared, false, own);
+        check(refusedForSpace(refused), "no room to write it back: refused for space: " + refused);
+        check(stagedHashes(prepared).equals(partway) && identities(prepared).equals(ids), "before any write");
+        phone.usable = BackupTransaction.MARGIN + new File(prepared.data, "files/" + spare).length();
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, own);
+        check(stagedHashes(prepared).get(spare).equals(pristine.get(spare)) && !new File(prepared.directory, "originals/" + spare + ".written").exists(),
+                "with room, it is the backup's own again, its mark gone");
+        phone.usable = Long.MAX_VALUE;
+    }
+
+    /**
+     * Replace everything after a merge review writes back the rides it wrote without a copy; one write fails partway, and
+     * the retry needs room only for what's left (#1054 r1 F07; before, it counted the rides already written back and could
+     * refuse with enough room): just enough room goes through, one byte less is refused before any write.
+     */
+    private static void replaceRetryCountsOnlyWhatsLeft(File root, BackupTestStore source, byte[] complete) throws Exception {
+        Map<String, String> backup = recordingHashes(source);
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "replace-retry-room"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        // The smallest ride is the one left: counting any other too needs more room than it.
+        BackupArchive.Recording smallest = null; long most = 0;
+        for (BackupArchive.Recording r : prepared.rides) {
+            long size = new File(prepared.data, "files/" + r.path).length(); most = Math.max(most, size);
+            if (smallest == null || size < new File(prepared.data, "files/" + smallest.path).length()) smallest = r;
+        }
+        long left = new File(prepared.data, "files/" + smallest.path).length();
+        check(most > left, "fixture: rides of different sizes: " + most + "/" + left);
+        File blocker = new File(prepared.data, "files/" + smallest.path + ".mapping");
+        BackupTestStore.file(new File(blocker, "blocker"), "a write back that can't start");
+        check(planFails(phone, prepared, true, Collections.<String, String>emptyMap()) != null, "fixture: the write back fails partway");
+        BackupTestStore.delete(blocker);
+        for (BackupArchive.Recording r : prepared.rides)
+            check(r == smallest ? onC(prepared).get(r.path) : pristine.get(r.path).equals(stagedHashes(prepared).get(r.path)), "fixture: every other ride was written back: " + r.path);
+        Map<String, String> partway = stagedHashes(prepared), ids = identities(prepared);
+        phone.usable = BackupTransaction.MARGIN + left - 1;
+        IOException refused = planFails(phone, prepared, true, Collections.<String, String>emptyMap());
+        check(refusedForSpace(refused), "one byte too little for the ride left: refused for space: " + refused);
+        check(stagedHashes(prepared).equals(partway) && identities(prepared).equals(ids), "before any write");
+        phone.usable = BackupTransaction.MARGIN + left;
+        BackupArchive.Plan retry = BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(prepared).equals(pristine) && !new File(prepared.directory, "originals").exists(), "just enough room for the ride left: every journal back as the backup held it");
+        phone.usable = Long.MAX_VALUE;
+        BackupTransaction.apply(phone, retry);
+        check(recordingHashes(phone).equals(backup), "and installs exactly the backup's recordings");
+    }
+
+    /**
+     * Journals that aren't as Volt writes them (CRLF line ends here) are kept whole beside their rewrites, so a review
+     * reserves their full size before it writes any (#1054 r1 F04): with free space between the old estimate (the largest
+     * rides written at once) and what the kept copies need, it is refused for space before any write; with room it keeps
+     * each aside, and Replace everything installs them byte for byte.
+     */
+    private static void unusualJournalsReserved(File root) throws Exception {
+        BackupTestStore source = BackupTestStore.rich(new File(root, "crlf-source"));
+        for (int i = 0; i < 3; i++) source.ride(A, 1760300000000L + i * 100000000L, false, "Extra " + i);
+        for (File f : Objects.requireNonNull(new File(source.files(), "rides").listFiles())) {
+            if (!f.getName().endsWith(".csv")) continue;
+            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            Files.write(f.toPath(), text.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8));
+        }
+        Map<String, String> backup = recordingHashes(source);
+        byte[] complete = source.export(BackupTestStore.all());
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "crlf"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared), ids = identities(prepared);
+        List<Long> rides = new ArrayList<>(); long all = 0, charges = 0;
+        for (BackupArchive.Recording r : prepared.rides) if (r.readable) { long n = new File(prepared.data, "files/" + r.path).length(); rides.add(n); all += n; }
+        for (BackupArchive.Recording r : prepared.charges) if (r.readable && (r.profile.equals(A) || r.profile.equals(B))) charges += new File(prepared.data, "files/" + r.path).length();
+        rides.sort(Collections.reverseOrder());
+        long old = 0; for (int i = 0; i < Math.min(rides.size(), RestoreWorkers.threads()); i++) old += rides.get(i);
+        check(rides.size() == 6 && old < all, "fixture: six CRLF rides, more than are written at once: " + rides);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        phone.usable = BackupTransaction.MARGIN + 2 * charges + all - 1;
+        IOException refused = planFails(phone, prepared, false, chosen);
+        check(refusedForSpace(refused), "room for the old estimate, not for the kept copies: refused for space: " + refused);
+        check(stagedHashes(prepared).equals(pristine) && identities(prepared).equals(ids), "before any write");
+        check(aside(prepared).isEmpty(), "nothing kept aside: " + aside(prepared));
+        phone.usable = BackupTransaction.MARGIN + 2 * charges + all;
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        for (BackupArchive.Recording r : prepared.rides)
+            check(new File(prepared.directory, "originals/" + r.path).isFile() && pristine.get(r.path).equals(Base64.getEncoder().encodeToString(RideArchive.digest(new File(prepared.directory, "originals/" + r.path))))
+                    && RideStore.inspectJournal(new File(prepared.data, "files/" + r.path)).scooterId.equals(C),
+                    "with room: written for C, its own journal kept aside: " + r.path);
+        phone.usable = Long.MAX_VALUE;
+        BackupArchive.Plan replace = BackupArchive.plan(phone, prepared, BackupTestStore.all(), true, Collections.<String, String>emptyMap());
+        check(stagedHashes(prepared).equals(pristine), "Replace everything plans on their own bytes");
+        BackupTransaction.apply(phone, replace);
+        check(recordingHashes(phone).equals(backup), "and installs them byte for byte");
+    }
+
+    /**
+     * A rewrite whose `.written` mark can't be made (a folder in its place here; on a phone, no free inodes) refuses the
+     * review with the journal back as the backup held it, so the retry writes it again with its mark and keeps no copy
+     * (#1054 r1 F06; before, the rewrite stood with its full copy kept, and the retry left that copy in the stage).
+     */
+    private static void failedMarkLeavesNoCopy(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "failed-mark"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> pristine = stagedHashes(prepared);
+        String path = prepared.rides.get(0).path;
+        File mark = new File(prepared.directory, "originals/" + path + ".written");
+        BackupTestStore.file(new File(mark, "blocker"), "a mark that can't be made");
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, C); chosen.put(B, C);
+        IOException failed = planFails(phone, prepared, false, chosen);
+        check(failed != null, "a mark that can't be made refuses the review");
+        check(stagedHashes(prepared).get(path).equals(pristine.get(path)) && !new File(prepared.directory, "originals/" + path).exists(), "its journal is back as the backup held it, nothing kept");
+        BackupTestStore.delete(mark);
+        BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen);
+        check(RideStore.inspectJournal(new File(prepared.data, "files/" + path)).scooterId.equals(C) && mark.isFile(), "the retry writes it, with its mark");
+        for (String name : aside(prepared).keySet()) check(!name.startsWith("rides/") || name.endsWith(".written"), "and no ride kept twice: " + aside(prepared));
+    }
+
+    /**
+     * A review's write that runs out of space anyway (its check sized it, then the space went) is refused for space, in
+     * the restore's words (#1054 r1 F04's backstop); any other failure stays as it is.
+     */
+    private static void outOfSpaceIsRefusedForSpace() throws Exception {
+        BackupTestStore phone = new BackupTestStore(Files.createTempDirectory("volt-no-space-").toFile());
+        try {
+            phone.usable = 1 << 20;
+            check(refusedForSpace(BackupTransaction.spaceRefusal(phone, new IOException("write failed: ENOSPC (No space left on device)"))), "Android's ENOSPC");
+            check(refusedForSpace(BackupTransaction.spaceRefusal(phone, new FileSystemException("/x/y.csv", null, "No space left on device"))), "a move's");
+            check(refusedForSpace(BackupTransaction.spaceRefusal(phone, new IOException("Could not associate the restored ride.", new IOException("No space left on device")))), "one it was caused by");
+            IOException other = new IOException("Could not associate the restored ride.");
+            check(BackupTransaction.spaceRefusal(phone, other) == other, "another failure stays as it is");
+            BackupException words = null;
+            try { BackupTransaction.requireSpace(phone, Long.MAX_VALUE); } catch (BackupException refused) { words = refused; }
+            check(words != null && BackupTransaction.spaceRefusal(phone, words) == words, "a refusal stays as it is");
+        } finally { AppDataArchive.deleteTree(phone.root); }
     }
 
     /**

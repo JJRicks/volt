@@ -25,8 +25,9 @@ extension L {
     static var backupNotIncludedPreferences: String { TextCatalog.string("backup_not_included_preferences") }
     static var backupChooseFile: String { TextCatalog.string("backup_choose_file") }
     static var backupChooseAnother: String { TextCatalog.string("backup_choose_another") }
-    static var backupCloseVolt: String { TextCatalog.string("backup_close_volt") }
-    static var backupCloseTitle: String { TextCatalog.string("backup_close_title") }
+    /// The confirmation's title: Android's "Close Volt?" (backup_close_title) is literal there, as its process ends; the
+    /// iPhone closes only the page (and reads the app's data again), so it names the page (IOS-ANDROID-DIFFERENCES).
+    static var backupCloseTitle: String { TextCatalog.string("ios_backup_close_title") }
     static var backupCloseNothingChanged: String { TextCatalog.string("backup_close_nothing_changed") }
     static var backupStayHere: String { TextCatalog.string("backup_stay_here") }
     static var backupCounting: String { TextCatalog.string("backup_counting") }
@@ -92,11 +93,15 @@ extension L {
     static var backupComparing: String { TextCatalog.string("backup_comparing") }
     static var backupChangedReview: String { TextCatalog.string("backup_engine_saved_data_changed_review") }
     static var backupReviewTitle: String { TextCatalog.string("backup_review_title") }
-    static var backupClosesWhenDone: String { TextCatalog.string("backup_closes_when_done") }
+    /// The restore review's last note. Android's backup_closes_when_done ("Volt closes when the restore is done.") is
+    /// its process ending; the iPhone's Volt never closes, the page's Close reloads its data (AppSession.restart).
+    static var backupReloadsWhenDone: String { TextCatalog.string("ios_backup_reloads_when_done") }
     static var backupReplaceEverything: String { TextCatalog.string("backup_replace_everything") }
     static var backupRestoreButton: String { TextCatalog.string("backup_restore_button") }
     static var backupRestoring: String { TextCatalog.string("backup_restoring") }
-    static var backupRestored: String { TextCatalog.string("backup_restored") }
+    /// A restore's end. Android's backup_restored ("Restored. Reopen Volt.") follows its process ending; on the iPhone
+    /// the reload waits for the page's Close (BackupFlow.close → AppSession.restart), so it says that.
+    static var backupRestored: String { TextCatalog.string("ios_backup_restored") }
     static var restoreFailed: String { TextCatalog.string("common_restore_failed") }
     static func backupCategorySpoken(_ label: String, _ detail: String) -> String { TextCatalog.string("backup_category_spoken", label, detail) }
 
