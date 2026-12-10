@@ -2396,8 +2396,8 @@ public final class MainActivity extends Activity implements ScreenHost {
             // A saved state isn't offered as a double-tap: the switch says it's the last known one, and unavailable.
             boolean saved=locked!=null&&lastKnown!=null;
             // While a tap waits, the hint says what a double-tap does then (LockWaitLook.hint): it takes an unsent tap back,
-            // and does nothing once the tap has gone out.
-            LockWaitLook.Hint hint=LockWaitLook.hint(locked,waiting,lockQueue.target(),lockQueue.isSent());
+            // and does nothing once the tap has gone out. A disabled switch (Widgets edit mode) never offers the cancel.
+            LockWaitLook.Hint hint=LockWaitLook.hint(locked,enabled,waiting,lockQueue.target(),lockQueue.isSent());
             setContentDescription(locked==null?T.mainLockSwitchUnavailable():saved?lastKnown:hint==LockWaitLook.Hint.CANCEL
                     ?(locked?T.mainLockSwitchLockedCancel():T.mainLockSwitchUnlockedCancel())
                     :hint==LockWaitLook.Hint.SENT?(locked?T.mainLockSwitchLockedSent():T.mainLockSwitchUnlockedSent())

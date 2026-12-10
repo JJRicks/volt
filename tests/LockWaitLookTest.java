@@ -196,12 +196,14 @@ public final class LockWaitLookTest {
         for (Boolean confirmed : sides)
             for (Boolean asked : sides)
                 for (boolean waiting : new boolean[] {true, false})
-                    for (boolean sent : new boolean[] {true, false}) {
-                        LockWaitLook.Hint hint = LockWaitLook.hint(confirmed, waiting, asked, sent);
-                        boolean toOther = confirmed != null && asked != null && !asked.equals(confirmed);
-                        LockWaitLook.Hint expected = waiting && toOther ? (sent ? LockWaitLook.Hint.SENT : LockWaitLook.Hint.CANCEL) : LockWaitLook.Hint.CHANGE;
-                        require(hint == expected, "hint: confirmed " + confirmed + ", asked " + asked + ", waiting " + waiting + ", sent " + sent + " gave " + hint);
-                    }
+                    for (boolean sent : new boolean[] {true, false})
+                        for (boolean enabled : new boolean[] {true, false}) {
+                            LockWaitLook.Hint hint = LockWaitLook.hint(confirmed, enabled, waiting, asked, sent);
+                            boolean toOther = confirmed != null && asked != null && !asked.equals(confirmed);
+                            LockWaitLook.Hint expected = enabled && waiting && toOther ? (sent ? LockWaitLook.Hint.SENT : LockWaitLook.Hint.CANCEL) : LockWaitLook.Hint.CHANGE;
+                            require(hint == expected, "hint: confirmed " + confirmed + ", asked " + asked + ", waiting " + waiting + ", sent " + sent + ", enabled " + enabled + " gave " + hint);
+                            if (!enabled) require(hint != LockWaitLook.Hint.CANCEL, "a disabled switch never offers Cancel");
+                        }
         Scooter held = new Scooter(false);
         held.gate = LockTapQueue.Gate.WAIT;
         require(hintOf(held) == LockWaitLook.Hint.CHANGE, "settled: the usual offer");
@@ -222,6 +224,8 @@ public final class LockWaitLookTest {
         riding.stoppedOnly = true; riding.still = false;
         riding.tap(true, 0); riding.pump(0);
         require(hintOf(riding) == LockWaitLook.Hint.CANCEL, "riding, held for a stop: cancel");
+        require(LockWaitLook.hint(riding.confirmed, false, riding.waiting(), riding.q.target(), riding.q.isSent()) == LockWaitLook.Hint.CHANGE,
+                "held, but the switch is disabled (Widgets edit mode): no cancel offered");
         Scooter automatic = new Scooter(true);
         automatic.lockWrite = true;
         require(automatic.waiting() && hintOf(automatic) == LockWaitLook.Hint.CHANGE, "a lock write with no tap here: the usual offer");
@@ -230,7 +234,7 @@ public final class LockWaitLookTest {
         require(hintOf(dropped) == LockWaitLook.Hint.CHANGE, "not ready: nothing waits, so no cancel");
     }
 
-    private static LockWaitLook.Hint hintOf(Scooter s) { return LockWaitLook.hint(s.confirmed, s.waiting(), s.q.target(), s.q.isSent()); }
+    private static LockWaitLook.Hint hintOf(Scooter s) { return LockWaitLook.hint(s.confirmed, true, s.waiting(), s.q.target(), s.q.isSent()); }
 
     /**
      * The source: LockControl's look reads the queue and never steps it, the waiting flag is set just before update, and
@@ -250,7 +254,7 @@ public final class LockWaitLookTest {
         require(control.contains("Boolean look=LockWaitLook.colours(this.value,value,waiting);")
                 && control.contains("LockWaitLook.Word state=LockWaitLook.compactWord(this.value,waiting);")
                 && control.contains("LockWaitLook.spoken(locked,saved,waiting)"), "LockControl draws and says the look");
-        require(control.contains("LockWaitLook.hint(locked,waiting,lockQueue.target(),lockQueue.isSent())"), "LockControl's hint follows the queue");
+        require(control.contains("LockWaitLook.hint(locked,enabled,waiting,lockQueue.target(),lockQueue.isSent())"), "LockControl's hint follows the queue and the switch's enabled state");
         if (lookPath != null) {
             String look = new String(Files.readAllBytes(Paths.get(lookPath)), StandardCharsets.UTF_8);
             require(!look.contains("LockTapQueue q") && !look.contains("lockQueue") && !look.contains(".step(") && !look.contains(".sent("), "LockWaitLook takes values, never the queue");

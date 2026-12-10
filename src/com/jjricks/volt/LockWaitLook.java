@@ -61,10 +61,12 @@ final class LockWaitLook {
     /**
      * TalkBack's hint while the state is live. asked is the queue's waiting tap (null with none), sent whether it has gone
      * out (LockTapQueue.request refuses taps then). Only a tap toward the side not confirmed can be cancelled or awaited:
-     * one the readback already matches is settling, and a tap then is taken as usual.
+     * one the readback already matches is settling, and a tap then is taken as usual. A disabled switch (Widgets edit
+     * mode) takes no tap, so it never offers Cancel: it keeps the usual words, and TalkBack says it's disabled.
      */
-    static Hint hint(Boolean confirmed, boolean waiting, Boolean asked, boolean sent) {
+    static Hint hint(Boolean confirmed, boolean enabled, boolean waiting, Boolean asked, boolean sent) {
         if (confirmed == null || !waiting || asked == null || asked.equals(confirmed)) return Hint.CHANGE;
+        if (!enabled) return Hint.CHANGE;
         return sent ? Hint.SENT : Hint.CANCEL;
     }
 }
