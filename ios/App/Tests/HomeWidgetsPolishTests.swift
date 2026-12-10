@@ -196,6 +196,57 @@ final class HomeWidgetsPolishTests: XCTestCase {
         XCTAssertTrue(text.contains("publisher(for: UIApplication.significantTimeChangeNotification)) { _ in\n            timeChanges &+= 1"))
     }
 
+    /// #1078 r2 P3: a snooze ends at its clock time, mid-day, where no significant time change comes. The dock waits for
+    /// the scope's next snooze end and draws again then, so the check due under it shows its dot.
+    func testTheDockRedrawsWhenASnoozeEnds() async throws {
+        let suite = "volt-dock-snooze-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let book = MaintenanceBook(storage: UserDefaultsMaintenanceStorage(UserDefaults(suiteName: suite)!))
+        let zone = TimeZone(identifier: "America/Denver")!
+        let day: Int64 = 86_400_000
+        let start: Int64 = 1_793_000_000_000
+        var now = start
+        book.now = { now }
+        book.zone = { zone }
+        let scope = "A"
+        book.change(scope) { s in
+            s.on = true
+            _ = MaintenanceView.add(&s, task: "brakes", name: "", km: nil, days: 7, months: 0, notify: true, baseWall: start,
+                                    typedRawKm: .nan, nowWall: start)
+        }
+        XCTAssertNil(book.nextSnoozeEnd(scope), "nothing snoozed")
+        now = start + 9 * day + 3_600_000
+        XCTAssertEqual(book.summary(scope)?.dot, true, "due")
+        book.change(scope) { s in MaintenancePolicy.snooze(&s.reminders[0], days: 1, nowWall: now, accKmNow: .nan, zone: zone) }
+        XCTAssertEqual(book.summary(scope)?.dot, false, "snoozed: no dot")
+        let end = try XCTUnwrap(book.nextSnoozeEnd(scope))
+        XCTAssertEqual(end, now + day, "a day on, the clock time kept")
+        XCTAssertNil(book.nextSnoozeEnd(""), "no scope")
+
+        // The wait: an early wake sleeps again; the dock draws once the clock reaches the end, and the dot is due then.
+        var sleeps: [Int64] = []
+        let reached = await WidgetsDockFace.waitPast(end, now: { now }, sleep: { ms in
+            sleeps.append(ms)
+            now += sleeps.count == 1 ? ms - 1 : ms
+        })
+        XCTAssertTrue(reached)
+        XCTAssertEqual(sleeps, [day, 1], "the whole wait, then the last millisecond after the early wake")
+        XCTAssertEqual(now, end)
+        XCTAssertEqual(book.summary(scope)?.dot, true, "due again at the snooze's end")
+        XCTAssertNil(book.nextSnoozeEnd(scope), "no later snooze: the dock's wait ends")
+        // Gone from the screen: the cancelled sleep draws nothing.
+        let cancelled = await WidgetsDockFace.waitPast(now + 1_000, now: { now }, sleep: { _ in throw CancellationError() })
+        XCTAssertFalse(cancelled)
+        // Reminders off: no wait.
+        book.change(scope) { s in s.on = false; MaintenancePolicy.snooze(&s.reminders[0], days: 1, nowWall: now, accKmNow: .nan, zone: zone) }
+        XCTAssertNil(book.nextSnoozeEnd(scope))
+
+        let text = try source("Views/Widgets/WidgetsDock.swift")
+        XCTAssertTrue(text.contains("let snoozeEnd = model.maintenance.nextSnoozeEnd(model.maintenanceScope)"))
+        XCTAssertTrue(text.contains(".task(id: snoozeEnd) {"))
+        XCTAssertTrue(text.contains("if await WidgetsDockFace.waitPast(snoozeEnd, now: model.maintenance.now) { timeChanges &+= 1 }"))
+    }
+
     /// #1078 r1 F03, HubDock's `if (service == null) service = all`: Service under All puts the dot and
     /// "All subjects, maintenance due" on All; a shown Service keeps them.
     func testAllCarriesTheDotWhenServiceIsntShown() throws {

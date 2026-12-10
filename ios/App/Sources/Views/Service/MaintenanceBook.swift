@@ -53,6 +53,14 @@ final class MaintenanceBook: ObservableObject {
         scope.isEmpty ? nil : keeper.summary(scope, now(), zone())
     }
 
+    /// When the scope's next snooze ends (the soonest snoozeUntil still ahead), or nil: a check due under it is due again
+    /// then, so the dock draws again at that moment and shows its dot (#1078 r2 P3).
+    func nextSnoozeEnd(_ scope: String) -> Int64? {
+        guard let s = load(scope), s.on else { return nil }
+        let now = now()
+        return s.reminders.map(\.snoozeUntil).filter { $0 > now }.min()
+    }
+
     /// One new odometer reading of the connected scooter (Android's observeMaintenance). A reading for another scope
     /// first writes out what the last one counted.
     @discardableResult

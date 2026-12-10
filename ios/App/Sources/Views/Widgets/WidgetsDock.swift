@@ -204,6 +204,7 @@ struct WidgetsDockFace: View {
         // service = all`, then refresh's MaintenanceScreen.markTab).
         let serviceDue = model.serviceDue()
         let allDue = serviceDue && !shown.contains(HubPages.service)
+        let snoozeEnd = model.maintenance.nextSnoozeEnd(model.maintenanceScope)
         VStack(spacing: 0) {
             // The grab handle (51 x 6, the outline colour): the swipe up it stands for opens the All sheet, as "All" does.
             Capsule().fill(VoltPalette.outline).frame(width: 51, height: 6).padding(.top, 4).padding(.bottom, 2)
@@ -255,6 +256,23 @@ struct WidgetsDockFace: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             timeChanges &+= 1
         }
+        // And once when a snooze ends (its clock time, mid-day), so a check due under it shows its dot (#1078 r2 P3).
+        .task(id: snoozeEnd) {
+            guard let snoozeEnd else { return }
+            if await WidgetsDockFace.waitPast(snoozeEnd, now: model.maintenance.now) { timeChanges &+= 1 }
+        }
+    }
+
+    /// Waits until the wall clock (`now`, ms) reaches `end`, sleeping again after an early wake; false when cancelled.
+    /// The continuous clock counts the time the phone slept, so a snooze that ended meanwhile redraws on waking.
+    static func waitPast(_ end: Int64, now: () -> Int64,
+                         sleep: (Int64) async throws -> Void = { try await Task.sleep(for: .milliseconds($0), clock: .continuous) }) async -> Bool {
+        while !Task.isCancelled {
+            let left = end - now()
+            if left <= 0 { return true }
+            do { try await sleep(left) } catch { return false }
+        }
+        return false
     }
 
     /// Ui.nav's press: the accent at 30/255 in the item's 18 pt corners, and Ui.pressFeedback's 98%.

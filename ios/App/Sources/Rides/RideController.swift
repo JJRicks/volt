@@ -105,6 +105,8 @@ final class RideController: ObservableObject {
     var beforeWarningRead: (() -> Void)?
     /// Tests: runs on the phone recordings' queue before a ride's (or a comparison's) phone journals are read (#1024 r1).
     var beforePhoneRead: (() -> Void)?
+    /// Tests: runs on the queue as an overdue automatic end is about to save; a throw stands for its failed write.
+    var overdueSaveFault: (() throws -> Void)?
     /// The link's facts, gathered on the main thread (AppModel gives them).
     var facts: () -> Facts = { Facts() }
     /// A charge recording's say on a ride started by hand (AppModel+Charging): nil lets it start, else the refusal's words.
@@ -299,8 +301,11 @@ final class RideController: ObservableObject {
         let outcome = queue.sync { () -> RideRecorder.StopOutcome? in
             guard let recorder else { return nil }
             // An automatic end that fell due while Volt was suspended ends the ride at its deadline with its own reason,
-            // as the next wake's tick would have (#739 r1 F01: Stop tapped on a card past its end).
-            if !asStale, let overdue = overdueStop(now: now, wall: wall) { return overdue }
+            // as the next wake's tick would have (#739 r1 F01: Stop tapped on a card past its end). If that end's write
+            // fails, this Stop goes on to its own save, and only its outcome is shown: Retry save if it fails too, the
+            // saved ride if it doesn't (#1082 r2 P3; Android's one stopRide sets or clears recordingError per stop).
+            var overdueFailed = false
+            if !asStale, let overdue = overdueStop(now: now, wall: wall, failed: &overdueFailed) { return overdue }
             do {
                 if asStale, let announced {
                     return try recorder.finishAnnouncedEnd(deadlineWallMs: announced.deadline, nowWallMs: Swift.max(wall, announced.deadline),
@@ -512,13 +517,16 @@ final class RideController: ObservableObject {
         if recording && !stepsHeld {
             let enabled = autoStopOn
             let wall = wallClock()
+            let epoch = rideEpoch
             queue.async { [self] in
                 guard let recorder else { return }
                 // A wake: an overdue automatic end first, before this change is observed.
-                if let overdue = overdueStop(now: now, wall: wall) {
+                var failed = false
+                if let overdue = overdueStop(now: now, wall: wall, failed: &failed) {
                     DispatchQueue.main.async { [self] in stopped(overdue) }
                     return
                 }
+                if failed { stepStopFailed(epoch) }
                 recorder.observeAutoStop(monoMs: now, link: f.link, profile: f.profile ?? "", serial: f.serial, enabled: enabled && queueError == nil,
                                          intentionalDisconnects: Int(f.riderDisconnects), odometerKm: f.odometerKm, tripKm: f.tripKm)
                 lastLink = f.link
@@ -857,10 +865,12 @@ final class RideController: ObservableObject {
             guard let recorder else { return }
             // First, against the clocks: a countdown that fell due while iOS had Volt suspended ends the ride at its
             // deadline, before this step records anything newer.
-            if let overdue = overdueStop(now: now, wall: wall) {
+            var overdueFailed = false
+            if let overdue = overdueStop(now: now, wall: wall, failed: &overdueFailed) {
                 DispatchQueue.main.async { [self] in stopped(overdue) }
                 return
             }
+            if overdueFailed { stepStopFailed(epoch) }
             var wrote: String?
             // Saving paused (storage full, or a failed stop waiting on Retry save): no frame, gap or heartbeat, as
             // ScooterService writes nothing while recordingError is set (#1082 r1).
@@ -873,7 +883,7 @@ final class RideController: ObservableObject {
             lastLink = f.link
             var outcome: RideRecorder.StopOutcome?
             do { outcome = try recorder.autoStopDue(nowMs: now, wallMs: wall, link: f.link, phoneKm: phoneSavedKm()) }
-            catch { stopWriteFailed(recorder); DispatchQueue.main.async { [self] in stopFailed() } }
+            catch { stopWriteFailed(recorder); stepStopFailed(epoch) }
             let counting: Bool = outcome == nil && recorder.autoStop?.nextDeadline != nil
             let deadlineWall: Int64? = counting ? recorder.autoStop?.nextDeadline.map { wall + ($0 - now) } : nil
             let countdownReason: String? = counting ? recorder.countdownReason : nil
@@ -893,14 +903,28 @@ final class RideController: ObservableObject {
         }
     }
 
-    /// Queue-only: the overdue automatic end (RideRecorder.overdueStop) on the link as last observed.
-    private func overdueStop(now: Int64, wall: Int64) -> RideRecorder.StopOutcome? {
+    /// Queue-only: the overdue automatic end (RideRecorder.overdueStop) on the link as last observed. A failed write
+    /// pauses saving (stopWriteFailed) and sets `failed`; what the rider sees is the caller's: a step posts it for its
+    /// own ride (stepStopFailed), the rider's Stop goes on to its own save.
+    private func overdueStop(now: Int64, wall: Int64, failed: inout Bool) -> RideRecorder.StopOutcome? {
         guard let recorder, let last = lastLink, queueError == nil else { return nil }
-        do { return try recorder.overdueStop(nowMs: now, wallMs: wall, lastLink: last, phoneKm: phoneSavedKm()) }
-        catch {
+        do {
+            try overdueSaveFault?()
+            return try recorder.overdueStop(nowMs: now, wallMs: wall, lastLink: last, phoneKm: phoneSavedKm())
+        } catch {
             stopWriteFailed(recorder)
-            DispatchQueue.main.async { [self] in stopFailed() }
+            failed = true
             return nil
+        }
+    }
+
+    /// Queue-only: a step's automatic end failed to save. Retry save shows on the main thread only while the ride the
+    /// step was queued for is still the one recording (`epoch`): a Stop that saved it meanwhile (the rider's, waiting
+    /// behind this step on the queue) has ended it, and its outcome is the one shown (#1082 r2 P3).
+    private func stepStopFailed(_ epoch: Int) {
+        DispatchQueue.main.async { [self] in
+            guard epoch == rideEpoch else { return }
+            stopFailed()
         }
     }
 
