@@ -51,9 +51,10 @@ public final class RestoreProgressTest {
             comparisonCountsAfter(root, complete);
             copyCountsAsItWrites(root);
             savingUntilCommit(root, complete);
+            phoneRidesReadUnderRidesStep(root, complete);
             System.out.println("RestoreProgressTest: " + checks + " checks passed (bar rules, threads, byte counts, lock-free reader, "
                     + "steps of opening, review and restore, side-by-side checks, staged replay, remapping, failed safety copy, failed unpack, "
-                    + "older backup and ride file unpacking, comparison count, safety copy count, Saving until the commit)");
+                    + "older backup and ride file unpacking, comparison count, safety copy count, Saving until the commit, this phone's rides read under Rides)");
         } finally { AppDataArchive.deleteTree(root); }
     }
 
@@ -350,6 +351,28 @@ public final class RestoreProgressTest {
         check(digest(journal).equals(pristine) && !new File(prepared.directory, "originals/" + path).exists(), "back to its own scooter: the backup's own bytes, nothing kept aside");
         BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, toC);
         check(digest(journal).equals(first), "mapped again: the same bytes as the first time");
+        BackupArchive.discard(phone, prepared);
+    }
+    /**
+     * A merge that moves nothing: the Rides step (its words and count) starts before this phone's own rides are read, so
+     * that read never runs under no words (#1042 r1 F02's twin). Shown where the read stops: this phone's rides can't be
+     * listed. Skipped where any folder can be read (root).
+     */
+    private static void phoneRidesReadUnderRidesStep(File root, byte[] complete) throws Exception {
+        BackupTestStore phone = BackupArchiveTest.phone(new File(root, "read-under-rides"));
+        BackupArchive.Prepared prepared = phone.stage(complete);
+        Map<String, String> chosen = new LinkedHashMap<>(); chosen.put(A, BackupArchive.SKIP); chosen.put(B, B);
+        File rides = new File(phone.files(), "rides");
+        check(rides.setReadable(false, false) && rides.setExecutable(false, false), "fixture: this phone's rides folder locked");
+        try {
+            if (rides.list() != null) { System.out.println("RestoreProgressTest: this user reads any folder (root); the Rides step's read check is skipped"); return; }
+            RestoreProgress p = new RestoreProgress(); phone.progress = p;
+            IOException refused = null;
+            try { BackupArchive.plan(phone, prepared, BackupTestStore.all(), false, chosen); } catch (IOException e) { refused = e; }
+            check(refused != null && "Saved recordings cannot be read.".equals(refused.getMessage()), "this phone's rides can't be read: " + refused);
+            RestoreProgress.Now now = p.now();
+            check(now.step == RIDES && now.total == prepared.rides.size() && now.done == 0, "the read runs under the Rides step's words, with its count: " + now.step + " " + now.done + "/" + now.total);
+        } finally { rides.setReadable(true, true); rides.setExecutable(true, true); phone.progress = RestoreProgress.NONE; }
         BackupArchive.discard(phone, prepared);
     }
     private static String digest(File file) throws IOException { return Base64.getEncoder().encodeToString(RideArchive.digest(file)); }
