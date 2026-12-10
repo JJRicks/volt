@@ -146,7 +146,10 @@ final class WidgetsDockSheetTests: XCTestCase {
         sheet.dockChanged(DockTouch(start: start, at: CGPoint(x: 100, y: 600), time: t0.addingTimeInterval(0.3)))
         XCTAssertEqual(sheet.motion?.state, .pulled)
         sheet.dockTouchGone()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        // dockTouchGone looks on the main queue's next turn. drain() runs the queue up to a marker queued after that look
+        // (the queue keeps its order), however long a loaded Mac takes; its 30 s is a ceiling against a hang, not a budget.
+        // A fixed 50 ms spin here ended first in the merge train's loaded full runs (Dec 9: .pulled, not .closing).
+        XCTAssertTrue(MainQueueWait.drain(), "the main queue reached dockTouchGone's look")
         XCTAssertEqual(sheet.motion?.state, .closing, "100 of \(sheet.motion!.travel) pt shown, under a quarter: back to the dock")
         // An ordinary end first: the later notice changes nothing.
         runSettle(sheet)
@@ -156,7 +159,7 @@ final class WidgetsDockSheetTests: XCTestCase {
         sheet.dockEnded(DockTouch(start: start, at: CGPoint(x: 100, y: 400), time: t0.addingTimeInterval(0.6)))
         XCTAssertEqual(sheet.motion?.state, .opening)
         sheet.dockTouchGone()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(MainQueueWait.drain(), "the main queue reached dockTouchGone's look")
         XCTAssertEqual(sheet.motion?.state, .opening)
     }
 
