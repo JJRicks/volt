@@ -220,7 +220,8 @@ final class RidingLeftoversRenderTests: XCTestCase {
         m.close()
         VoltHaptics.played = []
         m.brightnessTouch(0)
-        XCTAssertEqual(VoltHaptics.played, [], "closed: nothing")
+        m.brightnessStep(-1)
+        XCTAssertEqual(VoltHaptics.played, [], "closed: nothing, from the track or from − and +")
     }
 
     // MARK: B32 the highlight's samples

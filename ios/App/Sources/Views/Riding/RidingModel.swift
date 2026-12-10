@@ -1113,6 +1113,8 @@ final class RidingModel: ObservableObject {
 
     /// The brightness slider's − and + (this screen's look only).
     func brightnessStep(_ delta: Int) {
+        // Only while riding mode is open (RidingDisplay.changed: state.active()): a tap during the exit's fade does nothing.
+        guard !closed else { return }
         brightness.step(delta, clock.nowMs)
         // Each step ticks (RidingDisplay.changed).
         RidingModel.haptic { VoltHaptics.tick() }
