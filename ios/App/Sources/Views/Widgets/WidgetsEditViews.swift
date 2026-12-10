@@ -10,6 +10,13 @@ import VoltKit
 
 // MARK: header
 
+/// The editor's header and tools row measures (DashboardScreen.historyAction, toolButton).
+enum WidgetsEditLook {
+    static let historyGlyph: CGFloat = 21
+    static let toolGlyph: CGFloat = 17
+    static let toolWords = VoltTypeSpec(.semibold, 13.5, .subheadline)
+}
+
 /// Widgets Home's header while editing (DashboardScreen's toolbar.onMeasure): under 520 pt times the text size it stacks,
 /// the name (and its pencil) over Undo, Redo and Done, so neither squeezes the name. Android scales the 520 dp by Volt's
 /// text size; the iPhone by Volt's times Dynamic Type (WidgetsGrid.textScale), as Android's sp sizes grow with both.
@@ -31,7 +38,7 @@ struct WidgetsRenamePencil: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "pencil").font(.system(size: 12, weight: .semibold)).foregroundStyle(VoltPalette.text)
+            VoltLineIcon(key: "pencil", size: 12).foregroundStyle(VoltPalette.text)
                 .frame(width: 24, height: 24).background(Circle().fill(WidgetsRenamePencil.disc))
                 .frame(width: 48, height: 48).contentShape(Circle())
         }
@@ -61,10 +68,10 @@ struct WidgetsHeaderActions: View {
         HStack(spacing: 8) {
             if editor.editing {
                 HStack(spacing: 0) {
-                    historyButton("arrow.uturn.backward", TextCatalog.string("dashboard_undo_edit"), tooltip: TextCatalog.string("dashboard_undo"), enabled: editor.canUndo) { editor.step(forward: false) }
+                    historyButton("undo", TextCatalog.string("dashboard_undo_edit"), tooltip: TextCatalog.string("dashboard_undo"), enabled: editor.canUndo) { editor.step(forward: false) }
                         .accessibilityIdentifier("widgets-undo")
                     Rectangle().fill(VoltPalette.outline).frame(width: 1, height: 20)
-                    historyButton("arrow.uturn.forward", TextCatalog.string("dashboard_redo_edit"), tooltip: TextCatalog.string("dashboard_redo"), enabled: editor.canRedo) { editor.step(forward: true) }
+                    historyButton("redo", TextCatalog.string("dashboard_redo_edit"), tooltip: TextCatalog.string("dashboard_redo"), enabled: editor.canRedo) { editor.step(forward: true) }
                         .accessibilityIdentifier("widgets-redo")
                 }
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
@@ -99,10 +106,11 @@ struct WidgetsHeaderActions: View {
         }
     }
 
-    /// historyAction: a long press says "Undo" or "Redo" (its tooltip); off, neither a tap nor a long press does anything.
-    private func historyButton(_ symbol: String, _ label: String, tooltip: String, enabled: Bool,
+    /// historyAction: the 21 pt line glyph ("undo" / "redo", DashboardScreen.drawGlyph) in the 48 target; a long press
+    /// says "Undo" or "Redo" (its tooltip); off, neither a tap nor a long press does anything.
+    private func historyButton(_ glyph: String, _ label: String, tooltip: String, enabled: Bool,
                                _ action: @escaping () -> Void) -> some View {
-        Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(VoltPalette.text)
+        VoltLineIcon(key: glyph, size: WidgetsEditLook.historyGlyph).foregroundStyle(VoltPalette.text)
             .frame(width: 48, height: 48)
             .opacity(enabled ? 1 : 0.3)
             .widgetTooltipControl(label, tooltip: enabled ? tooltip : nil, enabled: enabled, action: action)
@@ -132,7 +140,7 @@ struct WidgetsEditTools: View {
                                       tooltip: editor.full ? TextCatalog.string("dashboard_widget_limit") : nil,
                                       tapShowsTooltip: editor.full) { adding = true }
                 .accessibilityIdentifier("widgets-add")
-            tool("square.grid.2x2", TextCatalog.string("dashboard_layout")) { arranging = true }
+            tool("grid", TextCatalog.string("dashboard_layout")) { arranging = true }
                 .accessibilityLabel(TextCatalog.string("dashboard_layout"))
         }
         .padding(.top, 2).padding(.bottom, 12)
@@ -144,6 +152,9 @@ struct WidgetsEditTools: View {
             WidgetOptionsSheet(editor: editor, widget: ref.widget, adding: true)
         }
         .sheet(isPresented: $arranging) { WidgetsLayoutSheet(editor: editor, openHomeStyle: openHomeStyle) }
+        // No jiggle behind these sheets (WidgetsEditor.covers).
+        .onChange(of: adding || arranging || newOptions != nil, initial: true) { (_: Bool, up: Bool) in editor.cover("tools", up) }
+        .onDisappear { editor.cover("tools", false) }
         #if DEBUG
         .onAppear {
             let screen = RenderSetup.current?.screen
@@ -157,17 +168,22 @@ struct WidgetsEditTools: View {
         Button(action: action) { toolLook(symbol, title) }.buttonStyle(.voltRow)
     }
 
-    private func toolLook(_ symbol: String, _ title: String) -> some View {
+    /// DashboardScreen.toolButton: the 17 pt line glyph and the 13.5 pt semibold words in the text colour, 8 apart and
+    /// centred, 12 in from the sides, on the surface with its 1 pt outline (14 pt corners), at least 48 tall. Words that
+    /// don't fit leave the glyph alone (the narrow-label ladder).
+    private func toolLook(_ glyph: String, _ title: String) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(VoltPalette.accentText)
+            VoltLineIcon(key: glyph, size: WidgetsEditLook.toolGlyph).foregroundStyle(VoltPalette.text)
             ViewThatFits(in: .horizontal) {
                 Text(title).lineLimit(1).fixedSize()
                 Color.clear.frame(width: 0, height: 0)
             }
-            .font(VoltTypeSpec(.medium, 15, .body).font).foregroundStyle(VoltPalette.text)
+            .font(WidgetsEditLook.toolWords.font).foregroundStyle(VoltPalette.text)
         }
+        .padding(.horizontal, 12).padding(.vertical, 8)
         .frame(maxWidth: .infinity, minHeight: 48)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
         .contentShape(Rectangle())
     }
 }
@@ -1020,6 +1036,11 @@ struct WidgetsNoticeLayer: View {
     static let travel: CGFloat = 24
     static let inMs = 220, outMs = 160
 
+    /// "Defaults restored" for VoiceOver, queued behind what it's saying.
+    static func announcement() -> NSAttributedString {
+        NSAttributedString(string: TextCatalog.string("dashboard_defaults_restored"), attributes: [.accessibilitySpeechQueueAnnouncement: true])
+    }
+
     var body: some View {
         ZStack {
             if let notice = editor.notice {
@@ -1033,7 +1054,8 @@ struct WidgetsNoticeLayer: View {
                                                 .animation(WidgetsEditMotion.standard(WidgetsNoticeLayer.outMs))))
                     .id(notice.serial)
                     .task(id: notice.serial) {
-                        UIAccessibility.post(notification: .announcement, argument: TextCatalog.string("dashboard_defaults_restored"))
+                        // Queued, so the Layout sheet's closing and VoiceOver's focus move don't cut it off.
+                        UIAccessibility.post(notification: .announcement, argument: WidgetsNoticeLayer.announcement())
                         try? await Task.sleep(nanoseconds: UInt64(WidgetsEditor.noticeSeconds(notice) * 1_000_000_000))
                         if !Task.isCancelled { editor.noticeEnded(notice.serial) }
                     }
@@ -1043,15 +1065,18 @@ struct WidgetsNoticeLayer: View {
 }
 
 /// The notice's pill: 14 pt words on the text colour (light) or raised (dark), 14 pt corners, at least 48 tall, 16 in at
-/// the start; Undo in bold, the accent (dark) or the accent 35% toward white (light), in its own 48 x 64 target.
+/// the start; Undo in bold, the accent 35% toward white, in its own 48 x 64 target. Android's dark Undo is the accent
+/// itself (#E32B2F), only 3.16:1 on the dark pill; the iPhone takes the same 35% blend of it (#ED7578, about 5:1) for a
+/// time-limited action (#1058 r1; IOS-ANDROID-DIFFERENCES).
 struct WidgetsNoticePill: View {
     let undo: Bool
     let action: () -> Void
 
     static let fill = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x2A2B28) : UIColor(hex: 0x161716) })
     static let words = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xF4F5F0) : UIColor(hex: 0xF3F3F0) })
-    /// blend(accent #D3252A, white, .35) in light; the accent (#E32B2F) in dark.
-    static let undoInk = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xE32B2F) : UIColor(hex: 0xE27175) })
+    /// blend(accent, white, .35): #E27175 from light's #D3252A, #ED7578 from dark's #E32B2F.
+    static let undoInk = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: WidgetsNoticePill.darkUndoHex) : UIColor(hex: 0xE27175) })
+    static let darkUndoHex: UInt32 = 0xED7578
 
     var body: some View {
         HStack(spacing: 8) {

@@ -6,6 +6,7 @@
 
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import VoltKit
 
 enum WidgetsEditMotion {
@@ -228,8 +229,14 @@ struct WidgetRemovalGhost<Card: View>: View {
 final class WidgetRevealRun: NSObject {
     private var animator: UIViewPropertyAnimator?
     private weak var scroll: UIScrollView?
+    private weak var marker: UIView?
     private var token = 0
     private var cancelled: (() -> Void)?
+    /// Any touch landing on the grid ends the run, a plain tap on a card too (Grid.dispatchTouchEvent's ACTION_DOWN:
+    /// cancelWidgetReveal). It only watches: it never takes the touch from the card or the scroll.
+    private(set) var touchWatch: WidgetTouchDown?
+    /// Whether a run (its scroll or its glow) is under way.
+    var running: Bool { cancelled != nil }
 
     /// frame: the card in the grid's coordinates. glow: the scroll is done (or none was needed).
     func start(frame: CGRect, edge: WidgetEdgeScroll, reduce: Bool, glow: @escaping () -> Void, cancelled: @escaping () -> Void) {
@@ -243,7 +250,11 @@ final class WidgetRevealRun: NSObject {
         }
         guard let scroll = edge.scroll, let marker = edge.marker else { finish(mine, glow); return }
         self.scroll = scroll
+        self.marker = marker
         scroll.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
+        let watch = WidgetTouchDown { [weak self] point in self?.touched(at: point) }
+        scroll.addGestureRecognizer(watch)
+        touchWatch = watch
         let card = marker.convert(frame, to: scroll)
         let inset = scroll.adjustedContentInset
         guard let target = WidgetsEditMotion.revealOffset(card: card, offset: scroll.contentOffset.y, viewHeight: scroll.bounds.height,
@@ -276,15 +287,51 @@ final class WidgetRevealRun: NSObject {
         if recognizer.state == .began { cancel() }
     }
 
+    /// A touch went down at `point` (in the scroll view): inside the grid it ends the run.
+    func touched(at point: CGPoint) {
+        guard let scroll, let marker else { return }
+        if WidgetRevealRun.onGrid(scroll.convert(point, to: marker), grid: marker.bounds) { cancel() }
+    }
+
+    /// Whether a touch at `point` (in the grid's coordinates) is on the grid.
+    static func onGrid(_ point: CGPoint, grid: CGRect) -> Bool { grid.contains(point) }
+
     /// Stops the run where it is (WidgetReveal.cancel); idempotent.
     func cancel() {
         token += 1
         if let animator, animator.state == .active { animator.stopAnimation(true) }
         animator = nil
         scroll?.panGestureRecognizer.removeTarget(self, action: #selector(panned(_:)))
+        // Taken off after the touch that may be ending it has been handed on (never mid-dispatch).
+        if let watch = touchWatch { DispatchQueue.main.async { watch.view?.removeGestureRecognizer(watch) } }
+        touchWatch = nil
         scroll = nil
+        marker = nil
         let done = cancelled
         cancelled = nil
         done?()
     }
+}
+
+/// A recognizer that only reports where each touch goes down and then fails at once, so the touch carries on to the card
+/// or the scroll as if it weren't there (no delay, no cancel, recognised beside every other recognizer).
+final class WidgetTouchDown: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private let down: (CGPoint) -> Void
+
+    init(_ down: @escaping (CGPoint) -> Void) {
+        self.down = down
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        let point: CGPoint? = view.flatMap { v in touches.first.map { $0.location(in: v) } }
+        state = .failed
+        if let point { down(point) }
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }

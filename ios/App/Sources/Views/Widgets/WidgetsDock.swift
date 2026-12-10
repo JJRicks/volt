@@ -174,6 +174,7 @@ struct WidgetsDockFace: View {
     /// The width the dock may take (the page's, or the sheet's copy's own); 0 until measured: then its own width.
     var room: CGFloat = 0
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var model: AppModel
     @State private var measuredWidth: CGFloat = 0
     @Environment(\.widgetsWindowWidth) private var windowWidth
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -204,29 +205,30 @@ struct WidgetsDockFace: View {
                     if let subject = registry[id] {
                         let short = WidgetsDockRule.shortName(id)
                         let name = HubPages.title(id) ?? id
+                        // Service's orange dot while a check is due, and "…, maintenance due" said (HubDock.refresh:
+                        // MaintenanceScreen.markTab), as the All sheet's row.
+                        let due = id == HubPages.service && model.serviceDue()
                         // Its full name on a long press (HubDock.item's setTooltipText; parity A19).
-                        TooltipButton(tooltip: name, action: {
+                        TooltipButton(tooltip: name, name: SubjectRow.spokenName(name, due: due), action: {
                             // Ui.nav's click: the tick, then the page.
                             VoltHaptics.tick()
                             sheet.openItem(subject.route, router: router)
                         }) {
                             item(icon: HubPages.icon(id),
                                  caption: WidgetsDockRule.captionRung([fullNames ? name : short, short], room: captionRoom, measure: measure),
-                                 width: itemWidth)
+                                 width: itemWidth, due: due)
                         }
                         .buttonStyle(WidgetsDockFace.press)
-                        .accessibilityLabel(name)
                     }
                 }
                 let all = TextCatalog.string("hub_all")
-                TooltipButton(tooltip: TextCatalog.string("hub_dock_all"), action: {
+                TooltipButton(tooltip: TextCatalog.string("hub_dock_all"), name: TextCatalog.string("hub_dock_all"), action: {
                     VoltHaptics.tick()
                     sheet.openAll()
                 }) {
                     item(icon: "more", caption: WidgetsDockRule.captionRung([all], room: captionRoom, measure: measure), width: itemWidth)
                 }
                 .buttonStyle(WidgetsDockFace.press)
-                .accessibilityLabel(TextCatalog.string("hub_dock_all"))
             }
         }
         .padding(.horizontal, side)
@@ -246,12 +248,13 @@ struct WidgetsDockFace: View {
 
     /// Ui.nav's item as HubDock tiles it: the line icon on a 39 pt raised square (12 pt corners), the caption 5 under it,
     /// 4 above and below, at least 64 tall; a name that keeps to no two lines leaves the icon alone.
-    private func item(icon: String, caption: String?, width: CGFloat) -> some View {
+    private func item(icon: String, caption: String?, width: CGFloat, due: Bool = false) -> some View {
         VStack(spacing: WidgetsDockRule.captionGap) {
             VoltLineIcon(key: icon, size: 20, fallback: CleanSubjectsList.symbol(icon))
                 .foregroundStyle(VoltPalette.accentText)
                 .frame(width: 39, height: 39)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
+                .overlay(alignment: .topTrailing) { if due { WidgetsDueDot().offset(x: WidgetsDueDot.side / 2, y: -WidgetsDueDot.side / 3) } }
             if let caption {
                 Text(caption)
                     .font(WidgetsDockRule.caption.font)
@@ -267,6 +270,21 @@ struct WidgetsDockFace: View {
         .frame(width: width)
         .frame(minHeight: WidgetsDockRule.itemMinPt)
         .contentShape(Rectangle())
+    }
+}
+
+/// Service's "check due" dot on its dock tile (MaintenanceScreen.markTab in the dock's orange): 12 pt, the orange inside
+/// a 2 pt ring of the page's background, its centre on the tile's top-trailing edge and a third of it above the tile.
+struct WidgetsDueDot: View {
+    static let side: CGFloat = 12, ring: CGFloat = 2
+
+    var body: some View {
+        Circle().fill(ServicePalette.orange)
+            .padding(WidgetsDueDot.ring)
+            .background(Circle().fill(VoltPalette.background))
+            .frame(width: WidgetsDueDot.side, height: WidgetsDueDot.side)
+            .accessibilityHidden(true)
+            .accessibilityIdentifier("widgets-dock-due")
     }
 }
 

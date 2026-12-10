@@ -9,9 +9,22 @@ struct OverviewWidget: View {
     let readings: WidgetReadings
     let keys: [String]
     let descriptor: DeviceDescriptor?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var width: CGFloat = 0
+
+    /// OverviewCard.fit: the photo only takes width the percentage and range can spare: it shows where the card, less
+    /// the photo's min(150, 42% of the card) and its 10 pt gap, still leaves 116 pt times the text size. At a narrow card
+    /// with large text it gives way, so "Battery" keeps its line (never broken inside the word). 0 (not measured yet):
+    /// shown, as before.
+    static func photoFits(width: CGFloat, textScale: CGFloat) -> Bool {
+        guard width > 0 else { return true }
+        let photo: CGFloat = min(150, (width * 0.42).rounded())
+        return width - photo - 10 >= 116 * max(1, textScale)
+    }
 
     var body: some View {
         let r = readings.state.r
+        let photoFits = OverviewWidget.photoFits(width: width, textScale: WidgetsGrid.textScale(typeSize))
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -24,7 +37,7 @@ struct OverviewWidget: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
-                if let image = ParkedPhoto.image(for: descriptor) {
+                if photoFits, let image = ParkedPhoto.image(for: descriptor) {
                     Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 120, maxHeight: 120).accessibilityHidden(true)
                 }
             }
@@ -46,6 +59,7 @@ struct OverviewWidget: View {
                 .padding(.top, 12)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { (p: GeometryProxy) -> CGFloat in p.size.width } action: { (w: CGFloat) in width = w }
     }
 }
 

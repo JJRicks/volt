@@ -277,7 +277,7 @@ struct JustBackBody: View {
 
     private var closeButton: some View {
         // Its name on a long press (JustBackView.closeButton's setTooltipText; parity A19).
-        TooltipButton(tooltip: L.justBackClose, action: close) {
+        TooltipButton(tooltip: L.justBackClose, name: L.justBackClose, action: close) {
             ZStack {
                 Circle().fill(scheme == .dark ? VoltPalette.surface : VoltPalette.raised)
                     .frame(width: CGFloat(JustBackFit.CLOSE_DISC_DP), height: CGFloat(JustBackFit.CLOSE_DISC_DP))
@@ -287,7 +287,6 @@ struct JustBackBody: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.voltDisc)
-        .accessibilityLabel(L.justBackClose)
         .accessibilityIdentifier("home-just-back-close")
     }
 
