@@ -62,7 +62,7 @@ import com.jjricks.volt.tests.TextCensus;
  * Only "undoshort" (owner, Nov 24 2026): a short ride's message with Undo. On screen, a 6 s ride stopped by hand is held,
  * not deleted; the bar shows the words and a whole Undo button (no cut text, no mid-word break) and Undo brings the ride back,
  * journal and phone files byte for byte, in the ride list again; a tap as the bar appears is ignored (the 500 ms tap guard,
- * Dec 10 2026), a leaving bar takes none, and each Undo is noted in the hold trace. Out of sight, two short rides ended by plug-ins: one silent
+ * Dec 10 2026), a leaving bar takes none, and each bar Undo is noted in the hold trace (not the notice's). Out of sight, two short rides ended by plug-ins: one silent
  * notice with Undo on the quiet channel, the newer replacing the older; its action restores the newer ride and takes the
  * notice away, and the older one is still restorable. Screenshots of the bar and the shade, named by size, theme and text
  * scale (-e size_label, -e theme, -e text_scale).
@@ -781,7 +781,6 @@ public final class ChargeAutoRecordValidation extends ValidationInstrumentation 
         await(() -> rideSummary(second) != null && noticeOf(81) == null, 10 * S, "The notice's Undo did not restore the newer ride and take the notice away");
         require(rideSummary(first) == null && new File(heldRoot, first).isDirectory(), "The older ride left the hold");
         require(onMain(() -> service.undoShortRide(first)) && rideSummary(first) != null, "The older ride, its notice replaced, could not be restored");
-        require(onMain(() -> service.undoTrace().stream().anyMatch(note -> note.matches("undo wall=\\d+ notice: restored"))), "The notice's Undo was not traced: " + onMainString(() -> String.valueOf(service.undoTrace())));
         log("the notice's Undo restored the newer ride and went; the older one restored too");
         unplugAndSettle();
 

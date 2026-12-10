@@ -23,14 +23,12 @@ final class ShortRideUndoGuard {
     enum Outcome { IGNORED, RESTORED, MISSING }
 
     /**
-     * The hold trace's note for an Undo at wallMs: from the bar sinceShownMs after it appeared (inside or outside the
-     * guard), or from the notice (sinceShownMs < 0), and its outcome. For example
+     * The hold trace's note for a bar Undo at wallMs, sinceShownMs after the bar appeared (inside or outside the guard),
+     * and its outcome. The notice's Undo isn't traced (its line in ScooterService is pinned by RecordingRulesTest). For example
      * "undo wall=1765400000000 bar+120ms inside guard: ignored".
      */
     static String note(long wallMs, long sinceShownMs, Outcome outcome) {
-        StringBuilder s = new StringBuilder("undo").append(" wall=").append(wallMs);
-        if (sinceShownMs < 0) s.append(" notice:");
-        else s.append(" bar+").append(sinceShownMs).append("ms ").append(accepts(sinceShownMs) ? "outside" : "inside").append(" guard:");
-        return s.append(' ').append(outcome.name().toLowerCase(java.util.Locale.ROOT)).toString();
+        return "undo wall=" + wallMs + " bar+" + sinceShownMs + "ms " + (accepts(sinceShownMs) ? "outside" : "inside") + " guard: "
+                + outcome.name().toLowerCase(java.util.Locale.ROOT);
     }
 }

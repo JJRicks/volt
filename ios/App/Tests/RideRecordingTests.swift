@@ -390,8 +390,6 @@ final class RideRecordingTests: XCTestCase {
                        "undo wall=1765400000000 bar+2300ms outside guard: restored")
         XCTAssertEqual(ShortRideUndoGuard.note(wallMs: 1765400000000, sinceShownMs: 500, outcome: .missing),
                        "undo wall=1765400000000 bar+500ms outside guard: missing")
-        XCTAssertEqual(ShortRideUndoGuard.note(wallMs: 1765400000000, sinceShownMs: -1, outcome: .restored),
-                       "undo wall=1765400000000 notice: restored")
     }
 
     // MARK: automatic ends

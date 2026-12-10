@@ -1151,14 +1151,10 @@ enum ShortRideUndoGuard {
     /// Whether a tap sinceShownMs after the bar appeared counts: from guardMs on.
     static func accepts(_ sinceShownMs: Int64) -> Bool { sinceShownMs >= guardMs }
     enum Outcome: String { case ignored, restored, missing }
-    /// "undo wall=<ms> bar+<ms>ms inside|outside guard: <outcome>", or "undo wall=<ms> notice: <outcome>" for the
-    /// notice's Undo (sinceShownMs < 0; Android only).
+    /// "undo wall=<ms> bar+<ms>ms inside|outside guard: <outcome>" (the bar's Undo only, as Android).
     static func note(wallMs: Int64, sinceShownMs: Int64, outcome: Outcome) -> String {
-        var parts = ["undo", "wall=" + String(wallMs)]
-        if sinceShownMs < 0 { parts.append("notice:") }
-        else { parts += ["bar+" + String(sinceShownMs) + "ms", accepts(sinceShownMs) ? "outside" : "inside", "guard:"] }
-        parts.append(outcome.rawValue)
-        return parts.joined(separator: " ")
+        ["undo", "wall=" + String(wallMs), "bar+" + String(sinceShownMs) + "ms", accepts(sinceShownMs) ? "outside" : "inside",
+         "guard:", outcome.rawValue].joined(separator: " ")
     }
 }
 
