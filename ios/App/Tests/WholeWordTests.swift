@@ -361,16 +361,13 @@ final class WholeWordTests: XCTestCase {
         } }
     }
 
-    /// #934 r1 F01: Which charger is attached?'s rows at the accessibility sizes, in German's one-word names
-    /// (Originalladegerät, Schnellladegerät), on the iPhone SE and wider: never broken mid-word.
+    /// #934 r1 F01: Which charger is attached?'s choices (Volt's segmented choices since P54 C1b) in German's one-word
+    /// names (Originalladegerät, Schnellladegerät), on the iPhone SE and wider, at every size: never broken mid-word.
     func testChargerRowsWholeWords() {
         let names = ["more_dev_stock", "more_dev_high_speed"].map { TextCatalog.render($0, language: "de") }
         XCTAssertTrue(names.allSatisfy { !$0.contains(" ") }, "the German names are single words: \(names)")
         for width in widths { for (tag, size) in sizes {
-            let rows = VStack(spacing: 0) {
-                ChargerChoiceRow(words: names[0], selected: false) {}
-                ChargerChoiceRow(words: names[1], selected: true) {}
-            }
+            let rows = VoltSegmentedChoices(title: TextCatalog.render("more_dev_attached", language: "de"), labels: names, selected: 1) { _ in }
             let image = render(rows, width: width, size: size)
             save(image, "charger-rows-de-\(Int(width))-\(tag)")
             assertWhole(image, names, "Charger rows \(width) \(tag)")

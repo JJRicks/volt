@@ -174,12 +174,17 @@ struct WidgetsDockFace: View {
     /// The width the dock may take (the page's, or the sheet's copy's own); 0 until measured: then its own width.
     var room: CGFloat = 0
     @EnvironmentObject private var router: Router
+    @EnvironmentObject private var model: AppModel
     @State private var measuredWidth: CGFloat = 0
     @Environment(\.widgetsWindowWidth) private var windowWidth
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
+    /// Counts the phone's significant time changes (midnight, a new zone): read below, so the dock redraws and a reminder
+    /// that turns due with the new day shows its dot while Home stays open.
+    @State private var timeChanges = 0
 
     var body: some View {
+        let _ = timeChanges
         let registry = AreaRegistry.shared.subjects
         // The room it's given (else its own width), and the window as Home measured it (else, a test's bare dock, the room).
         let room = self.room > 0 ? self.room : measuredWidth
@@ -195,6 +200,10 @@ struct WidgetsDockFace: View {
         let fullNames = wide && WidgetsDockRule.wideNames(shown.map { measure(HubPages.title($0) ?? $0) },
                                                           room: min(window - 2 * WidgetsDockRule.wideSidePt, room), items: shown.count + 1)
         let captionRoom = itemWidth - 2 * WidgetsDockRule.captionSide
+        // A check is due: Service's tile shows it, or All's when Service isn't shown (HubDock: `if (service == null)
+        // service = all`, then refresh's MaintenanceScreen.markTab).
+        let serviceDue = model.serviceDue()
+        let allDue = serviceDue && !shown.contains(HubPages.service)
         VStack(spacing: 0) {
             // The grab handle (51 x 6, the outline colour): the swipe up it stands for opens the All sheet, as "All" does.
             Capsule().fill(VoltPalette.outline).frame(width: 51, height: 6).padding(.top, 4).padding(.bottom, 2)
@@ -204,29 +213,33 @@ struct WidgetsDockFace: View {
                     if let subject = registry[id] {
                         let short = WidgetsDockRule.shortName(id)
                         let name = HubPages.title(id) ?? id
+                        // Service's orange dot while a check is due, and "…, maintenance due" said (HubDock.refresh:
+                        // MaintenanceScreen.markTab), as the All sheet's row.
+                        let due = id == HubPages.service && serviceDue
                         // Its full name on a long press (HubDock.item's setTooltipText; parity A19).
-                        TooltipButton(tooltip: name, action: {
+                        TooltipButton(tooltip: name, name: SubjectRow.spokenName(name, due: due), action: {
                             // Ui.nav's click: the tick, then the page.
                             VoltHaptics.tick()
                             sheet.openItem(subject.route, router: router)
                         }) {
                             item(icon: HubPages.icon(id),
                                  caption: WidgetsDockRule.captionRung([fullNames ? name : short, short], room: captionRoom, measure: measure),
-                                 width: itemWidth)
+                                 width: itemWidth, due: due)
                         }
                         .buttonStyle(WidgetsDockFace.press)
-                        .accessibilityLabel(name)
                     }
                 }
                 let all = TextCatalog.string("hub_all")
-                TooltipButton(tooltip: TextCatalog.string("hub_dock_all"), action: {
+                let allName = TextCatalog.string("hub_dock_all")
+                // Spoken "All subjects, maintenance due" while it stands for a due Service (markTab's maintenanceTabDue).
+                TooltipButton(tooltip: allName, name: SubjectRow.spokenName(allName, due: allDue), action: {
                     VoltHaptics.tick()
                     sheet.openAll()
                 }) {
-                    item(icon: "more", caption: WidgetsDockRule.captionRung([all], room: captionRoom, measure: measure), width: itemWidth)
+                    item(icon: "more", caption: WidgetsDockRule.captionRung([all], room: captionRoom, measure: measure), width: itemWidth,
+                         due: allDue)
                 }
                 .buttonStyle(WidgetsDockFace.press)
-                .accessibilityLabel(TextCatalog.string("hub_dock_all"))
             }
         }
         .padding(.horizontal, side)
@@ -239,6 +252,9 @@ struct WidgetsDockFace: View {
             if !ghost { WidgetsDockEdge(wide: wide, scheme: scheme) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            timeChanges &+= 1
+        }
     }
 
     /// Ui.nav's press: the accent at 30/255 in the item's 18 pt corners, and Ui.pressFeedback's 98%.
@@ -246,12 +262,13 @@ struct WidgetsDockFace: View {
 
     /// Ui.nav's item as HubDock tiles it: the line icon on a 39 pt raised square (12 pt corners), the caption 5 under it,
     /// 4 above and below, at least 64 tall; a name that keeps to no two lines leaves the icon alone.
-    private func item(icon: String, caption: String?, width: CGFloat) -> some View {
+    private func item(icon: String, caption: String?, width: CGFloat, due: Bool = false) -> some View {
         VStack(spacing: WidgetsDockRule.captionGap) {
             VoltLineIcon(key: icon, size: 20, fallback: CleanSubjectsList.symbol(icon))
                 .foregroundStyle(VoltPalette.accentText)
                 .frame(width: 39, height: 39)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(VoltPalette.raised))
+                .overlay(alignment: .topTrailing) { if due { WidgetsDueDot().offset(x: WidgetsDueDot.side / 2, y: -WidgetsDueDot.side / 3) } }
             if let caption {
                 Text(caption)
                     .font(WidgetsDockRule.caption.font)
@@ -267,6 +284,21 @@ struct WidgetsDockFace: View {
         .frame(width: width)
         .frame(minHeight: WidgetsDockRule.itemMinPt)
         .contentShape(Rectangle())
+    }
+}
+
+/// Service's "check due" dot on its dock tile (MaintenanceScreen.markTab in the dock's orange): 12 pt, the orange inside
+/// a 2 pt ring of the page's background, its centre on the tile's top-trailing edge and a third of it above the tile.
+struct WidgetsDueDot: View {
+    static let side: CGFloat = 12, ring: CGFloat = 2
+
+    var body: some View {
+        Circle().fill(ServicePalette.orange)
+            .padding(WidgetsDueDot.ring)
+            .background(Circle().fill(VoltPalette.background))
+            .frame(width: WidgetsDueDot.side, height: WidgetsDueDot.side)
+            .accessibilityHidden(true)
+            .accessibilityIdentifier("widgets-dock-due")
     }
 }
 

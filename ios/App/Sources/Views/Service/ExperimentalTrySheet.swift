@@ -47,6 +47,7 @@ private struct ExperimentalTrySheetContent: View {
                 caution(sheet)
                 facts(sheet)
                 if sheet.refusedNote { caption(TextCatalog.string("more_lab_refused_note")).padding(.top, 10).accessibilityIdentifier("lab-refused") }
+                if sheet.acceptedNote { caption(TextCatalog.string("more_lab_accepted_ride_note")).padding(.top, 10).accessibilityIdentifier("lab-accepted") }
                 if let progress = sheet.progress {
                     Text(progress).font(VoltTypeSpec(.regular, 14, .body).font).foregroundStyle(VoltPalette.muted)
                         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4).padding(.top, 12)

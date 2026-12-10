@@ -150,10 +150,10 @@ struct WidgetsGrid: View {
         if let widget = g.byId[cell.id] { card(widget, cell: cell, measure: g.measure, index: g.order[cell.id] ?? 0, count: g.shown.count) }
     }
 
-    /// The cards jiggle: editing, motion on, the edit transition over, Home in front and none of the grid's own sheets up
-    /// (Grid.canJiggle: editing, no transition, animations on, the window focused and shown).
+    /// The cards jiggle: editing, motion on, the edit transition over, Home in front and none of the grid's own sheets
+    /// or the editor's tool sheets up (Grid.canJiggle: editing, no transition, animations on, the window focused and shown).
     private var jiggles: Bool {
-        editor.editing && !reduceMotion && !transitioning && scenePhase == .active
+        editor.editing && !reduceMotion && !transitioning && scenePhase == .active && editor.covers.isEmpty
             && sizing == nil && placing == nil && optionsFor == nil && noteFor == nil && actionsFor == nil
     }
 
@@ -209,7 +209,11 @@ struct WidgetsGrid: View {
             // A fold or a turn mid-gesture: the card goes back and nothing is saved, as Android ends gestures on a fold;
             // the grid the finger was placing it in is gone.
             .onChange(of: width) { (old: CGFloat, _: CGFloat) in
-                guard old > 0, pressed != nil else { return }
+                guard old > 0 else { return }
+                // A reveal's destination was worked out at the old width: it ends (WidgetReveal.valid(): the outer view's
+                // size changed).
+                revealRun.cancel()
+                guard pressed != nil else { return }
                 cancelTouch()
                 voided = true
             }

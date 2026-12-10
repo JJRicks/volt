@@ -143,13 +143,15 @@ final class HomeRestTests: XCTestCase {
     /// Every control the row names carries its Android tooltip.
     func testTheTooltipsAreWhereAndroidsAre() throws {
         let sites: [(String, String)] = [
-            ("Home/CleanHomeHeader.swift", "TooltipButton(tooltip: spoken, action: action)"),
+            ("Home/CleanHomeHeader.swift", "TooltipButton(tooltip: spoken, name: spoken, action: action)"),
             ("VoltDashboard.swift", "TooltipButton(tooltip: TextCatalog.string(\"dashboard_connection_details\")"),
-            ("Widgets/WidgetsDock.swift", "TooltipButton(tooltip: name, action:"),
-            ("Widgets/WidgetsDock.swift", "TooltipButton(tooltip: TextCatalog.string(\"hub_dock_all\")"),
-            ("Home/JustBackView.swift", "TooltipButton(tooltip: L.justBackClose, action: close)"),
-            ("Home/JustBackRoutePanel.swift", "TooltipButton(tooltip: L.mapsBasemap, action: flip)"),
-            ("Rides/RecordingMomentView.swift", "TooltipButton(tooltip: words, action: openRiding)"),
+            ("Home/CleanHomeHeader.swift", "TooltipButton(tooltip: TextCatalog.string(\"dashboard_connection_details\")"),
+            ("Widgets/WidgetsDock.swift", "TooltipButton(tooltip: name, name: SubjectRow.spokenName(name, due: due), action:"),
+            ("Widgets/WidgetsDock.swift", "let allName = TextCatalog.string(\"hub_dock_all\")"),
+            ("Widgets/WidgetsDock.swift", "TooltipButton(tooltip: allName, name: SubjectRow.spokenName(allName, due: allDue)"),
+            ("Home/JustBackView.swift", "TooltipButton(tooltip: L.justBackClose, name: L.justBackClose, action: close)"),
+            ("Home/JustBackRoutePanel.swift", "TooltipButton(tooltip: L.mapsBasemap, name: L.mapsBasemap, action: flip)"),
+            ("Rides/RecordingMomentView.swift", "TooltipButton(tooltip: words, name: words, action: openRiding)"),
         ]
         for (file, snippet) in sites { XCTAssertTrue(try source(file).contains(snippet), file + ": " + snippet) }
     }
@@ -163,31 +165,52 @@ final class HomeRestTests: XCTestCase {
         XCTAssertFalse(HubSearchScreen.backClears(""))
     }
 
-    /// The edge swipe: refused while its page's own Back step runs instead (the query cleared), allowed from an empty
-    /// field, never on the stack's root or while turned off.
+    /// The edge swipe: while the page holds (a query typed), the stack's pop is refused and nothing clears as a swipe
+    /// starts; the step's own swipe clears it only when it completes (#1062 r1: a swipe taken back keeps the query). From
+    /// an empty field the pop goes back. Never on the stack's root or while turned off.
     @MainActor
-    func testTheEdgeSwipeClearsBeforeItLeaves() {
+    func testTheEdgeSwipeClearsAtItsEnd() {
         let swipe = SetupSwipeBack.Controller()
         let nav = UINavigationController(rootViewController: UIViewController())
         nav.pushViewController(swipe, animated: false)
-        let pan = UIScreenEdgePanGestureRecognizer()
+        let pop = UIScreenEdgePanGestureRecognizer()
         var query = "bat"
-        swipe.before = {
-            guard HubSearchScreen.backClears(query) else { return false }
-            query = ""
-            return true
-        }
-        XCTAssertFalse(swipe.gestureRecognizerShouldBegin(pan), "the first swipe clears")
-        XCTAssertEqual(query, "")
-        XCTAssertTrue(swipe.gestureRecognizerShouldBegin(pan), "the next one goes back")
+        swipe.holds = { HubSearchScreen.backClears(query) }
+        swipe.step = { query = "" }
+        XCTAssertFalse(swipe.gestureRecognizerShouldBegin(pop), "the pop waits while a query is typed")
+        XCTAssertTrue(swipe.gestureRecognizerShouldBegin(swipe.stepSwipe))
+        XCTAssertEqual(query, "bat", "nothing clears as the swipe starts")
+        swipe.stepEnded(translation: 120, velocity: -300, width: 390)
+        XCTAssertEqual(query, "bat", "a swipe taken back keeps the query")
+        swipe.stepEnded(translation: -10, velocity: 900, width: 390)
+        XCTAssertEqual(query, "bat", "a swipe back past its start keeps it too")
+        swipe.stepEnded(translation: 200, velocity: 0, width: 390)
+        XCTAssertEqual(query, "", "past half the width: cleared at the swipe's end")
+        XCTAssertTrue(swipe.gestureRecognizerShouldBegin(pop), "the next one goes back")
+        XCTAssertFalse(swipe.gestureRecognizerShouldBegin(swipe.stepSwipe))
+        query = "x"
+        swipe.stepEnded(translation: 40, velocity: 800, width: 390)
+        XCTAssertEqual(query, "", "a fling completes it")
         swipe.enabled = false
         query = "x"
-        XCTAssertFalse(swipe.gestureRecognizerShouldBegin(pan))
+        XCTAssertFalse(swipe.gestureRecognizerShouldBegin(pop))
+        XCTAssertFalse(swipe.gestureRecognizerShouldBegin(swipe.stepSwipe))
         XCTAssertEqual(query, "x", "off: nothing cleared")
         let root = SetupSwipeBack.Controller()
         _ = UINavigationController(rootViewController: root)
-        root.before = { XCTFail("the root never clears"); return true }
-        XCTAssertFalse(root.gestureRecognizerShouldBegin(pan))
+        root.holds = { true }
+        root.step = { XCTFail("the root never clears") }
+        XCTAssertFalse(root.gestureRecognizerShouldBegin(pop))
+        XCTAssertFalse(root.gestureRecognizerShouldBegin(root.stepSwipe))
+    }
+
+    func testASwipeCompletesAsTheStacksPop() {
+        typealias C = SetupSwipeBack.Controller
+        XCTAssertTrue(C.completes(translation: 196, velocity: 0, width: 390))
+        XCTAssertFalse(C.completes(translation: 195, velocity: 0, width: 390))
+        XCTAssertTrue(C.completes(translation: 20, velocity: 501, width: 390))
+        XCTAssertFalse(C.completes(translation: 20, velocity: 500, width: 390))
+        XCTAssertFalse(C.completes(translation: 0, velocity: 2000, width: 390))
     }
 
     // MARK: A23 page sides

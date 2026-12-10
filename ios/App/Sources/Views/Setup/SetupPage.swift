@@ -83,23 +83,36 @@ struct SetupPage<Content: View, Bottom: View>: View {
 /// Back also ends the attempt: SetupBack.back) nor the last page (Android's Back there is Go to Home).
 struct SetupSwipeBack: UIViewControllerRepresentable {
     let enabled: Bool
-    /// A step the page's Back takes first (Search clears its query: HubSearchScreen.back): when it returns true, this
-    /// swipe has done it and the page stays.
-    var before: (() -> Bool)? = nil
+    /// Whether the page's Back takes a step of its own first (Search clears its query: HubSearchScreen.back). While it
+    /// does, the swipe doesn't leave: a swipe that completes takes `step` instead, at its end, and one taken back does
+    /// nothing (#1062 r1).
+    var holds: (() -> Bool)? = nil
+    var step: (() -> Void)? = nil
 
     static func allowed(_ page: SetupLayout.Page) -> Bool { page != .connect && page != .done }
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.enabled = enabled
-        controller.before = before
+        controller.holds = holds
+        controller.step = step
     }
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
         var enabled = true
-        var before: (() -> Bool)?
+        var holds: (() -> Bool)?
+        var step: (() -> Void)?
         private weak var stackDelegate: UIGestureRecognizerDelegate?
         private weak var installedOn: UIGestureRecognizer?
+        /// The edge swipe that takes the page's own step while it holds (the stack's pop is refused then).
+        let stepSwipe = UIScreenEdgePanGestureRecognizer()
+
+        /// Whether a swipe ending at `translation` (pt across) and `velocity` (pt/s) completes, as the stack's own pop
+        /// does: past half the width, or flung onward.
+        static func completes(translation: CGFloat, velocity: CGFloat, width: CGFloat) -> Bool {
+            guard translation > 0 else { return false }
+            return translation > width / 2 || velocity > 500
+        }
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
@@ -107,6 +120,23 @@ struct SetupSwipeBack: UIViewControllerRepresentable {
             stackDelegate = pop.delegate
             installedOn = pop
             pop.delegate = self
+            if step != nil, let host = navigationController?.view {
+                stepSwipe.edges = .left
+                stepSwipe.delegate = self
+                stepSwipe.addTarget(self, action: #selector(stepSwiped(_:)))
+                host.addGestureRecognizer(stepSwipe)
+            }
+        }
+
+        @objc private func stepSwiped(_ swipe: UIScreenEdgePanGestureRecognizer) {
+            guard swipe.state == .ended, let host = swipe.view else { return }
+            stepEnded(translation: swipe.translation(in: host).x, velocity: swipe.velocity(in: host).x, width: host.bounds.width)
+        }
+
+        /// The step's swipe ended: a completed one takes the step if the page still holds.
+        func stepEnded(translation: CGFloat, velocity: CGFloat, width: CGFloat) {
+            guard Controller.completes(translation: translation, velocity: velocity, width: width), holds?() == true else { return }
+            step?()
         }
 
         override func viewWillDisappear(_ animated: Bool) {
@@ -117,15 +147,24 @@ struct SetupSwipeBack: UIViewControllerRepresentable {
         deinit { MainActor.assumeIsolated { restore() } }
 
         private func restore() {
+            stepSwipe.view?.removeGestureRecognizer(stepSwipe)
             guard let pop = installedOn else { return }
             if pop.delegate === self { pop.delegate = stackDelegate }
             installedOn = nil
         }
 
+        /// The stack's pop begins where there is a page to go back to and the page doesn't hold; the step's swipe only
+        /// where it does. Nothing is done as either begins.
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard enabled, (navigationController?.viewControllers.count ?? 0) > 1 else { return false }
-            if let before, before() { return false }
-            return true
+            let held = holds?() == true
+            return gestureRecognizer === stepSwipe ? held : !held
+        }
+
+        /// The step's swipe runs beside the page's own scrolling (the results list); the stack's pop keeps its rules.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            gestureRecognizer === stepSwipe
         }
     }
 }

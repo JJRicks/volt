@@ -198,6 +198,13 @@ final class BackupFlow: ObservableObject {
         if let e = error as? BackupError { return e.message }
         return L.backupFileUnreadable
     }
+    /// With a password, a refusal reads as Android's "Wrong password or bad file.", except a backup from a newer Volt:
+    /// that check sits inside the encrypted file, so reaching it proves the password was right, and the screen says to
+    /// update instead (Android 2.0.9 still says wrong password; FOLLOWUPS "Backups: newer-version message").
+    static func passwordRefusal(_ error: Error) -> String {
+        if let e = error as? BackupError, e.key == "backup_engine_backup_needs_newer_app" { return e.message }
+        return L.backupWrongPassword
+    }
 
     // MARK: - Select all (BackupActivity.selectAll, BackupSelectAll)
 
@@ -483,7 +490,7 @@ final class BackupFlow: ObservableObject {
                 }
             } catch {
                 show {
-                    if password != nil { self.retry(L.backupWrongPassword) } else { self.refuseFile(Self.refusal(error)) }
+                    if password != nil { self.retry(Self.passwordRefusal(error)) } else { self.refuseFile(Self.refusal(error)) }
                 }
             }
         }
