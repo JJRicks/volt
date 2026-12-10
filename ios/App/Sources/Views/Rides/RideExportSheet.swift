@@ -25,43 +25,36 @@ struct RideExportSheet: View {
     var body: some View {
         let listed = RideExportFiles.listed(ride.phone)
         let sections = Dictionary(grouping: listed, by: \.section)
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                    Text(L.rideExportData).font(VoltType.pageTitle.font).foregroundStyle(VoltPalette.text).accessibilityAddTraits(.isHeader)
-                    ForEach([0, 1, 2], id: \.self) { section in
-                        if let formats = sections[section] {
-                            if section == 1 { SettingsLabel(text: L.rideExportSectionScooter) }
-                            if section == 2 { SettingsLabel(text: L.rideExportSectionPhone) }
-                            SettingsGroup {
-                                ForEach(Array(formats.enumerated()), id: \.element) { i, format in
-                                    if i > 0 { Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
-                                    row(format)
-                                }
-                            }
+        // RidesScreen.showExportSheet: its sheetHeader (the 22 sp title and the round close), the files, the hint and
+        // Export, all scrolling together, the sheet only as tall as they are.
+        VoltSheet(title: L.rideExportData, titleType: VoltType.sheetTitleLarge) {
+            ForEach([0, 1, 2], id: \.self) { section in
+                if let formats = sections[section] {
+                    if section == 1 { SettingsLabel(text: L.rideExportSectionScooter) }
+                    if section == 2 { SettingsLabel(text: L.rideExportSectionPhone) }
+                    SettingsGroup {
+                        ForEach(Array(formats.enumerated()), id: \.element) { i, format in
+                            if i > 0 { Divider().padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal) }
+                            row(format)
                         }
                     }
-                    Text(hint).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).padding(.horizontal, 4)
-                    if let message {
-                        Text(message).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText)
-                            .accessibilityIdentifier("ride-export-message")
-                    }
-                    Button(action: export) {
-                        HStack(spacing: 8) {
-                            if working { ProgressView() }
-                            Text(L.rideExportAction)
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(VoltSecondaryButtonStyle())
-                    .disabled(checked.isEmpty || working || saving)
-                    .accessibilityIdentifier("ride-export-action")
                 }
-                .padding(.horizontal, VoltMetrics.pageSide)
-                .padding(.bottom, 20)
             }
-            .background(VoltPalette.background.ignoresSafeArea())
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L.cancel) { dismiss() } } }
+            Text(hint).font(VoltType.caption.font).foregroundStyle(VoltPalette.muted).padding(.horizontal, 4)
+            if let message {
+                Text(message).font(VoltType.caption.font).foregroundStyle(VoltPalette.accentText)
+                    .accessibilityIdentifier("ride-export-message")
+            }
+            Button(action: export) {
+                HStack(spacing: 8) {
+                    if working { ProgressView() }
+                    Text(L.rideExportAction)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(VoltSecondaryButtonStyle())
+            .disabled(checked.isEmpty || working || saving)
+            .accessibilityIdentifier("ride-export-action")
         }
         .accessibilityIdentifier("ride-export")
         .onAppear { checked = RideExportFiles.initial(rides.exportChoice, ride.phone) }
