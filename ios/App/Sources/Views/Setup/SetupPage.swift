@@ -14,13 +14,18 @@ struct SetupPage<Content: View, Bottom: View>: View {
     var subtitle: String? = nil
     var big = false
     var centred = false
+    /// A line the page brings into view when it arrives or changes (Motion.bringIntoView): the view marked
+    /// `.id(SetupReveal.id)` holding it (the connect step's problem line, D24).
+    var reveal: String? = nil
     @ViewBuilder let content: Content
     @ViewBuilder let bottom: Bottom
     /// The scrolling body's visible height, between the header and the footer.
     @State private var visibleHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let header = SetupLayout.hasHeader(page)
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if !title.isEmpty { SetupHeading(text: title, big: big, centred: centred) }
@@ -31,6 +36,13 @@ struct SetupPage<Content: View, Bottom: View>: View {
             .padding(.bottom, SetupLayout.contentBottom)
             .setupColumn()
             .environment(\.setupVisibleHeight, visibleHeight)
+        }
+        // The least scroll that shows the whole line (scrollTo with no anchor), gliding with its arrival (CHANGE_MS).
+        .onChange(of: reveal) { old, new in
+            guard SetupReveal.bringsIntoView(old: old, new: new) else { return }
+            DispatchQueue.main.async {
+                VoltMotion.animate(reduce: reduceMotion, VoltReveal.change) { proxy.scrollTo(SetupReveal.id) }
+            }
         }
         .onGeometryChange(for: CGFloat.self) { proxy -> CGFloat in
             proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom
@@ -61,6 +73,7 @@ struct SetupPage<Content: View, Bottom: View>: View {
         .toolbar(.hidden, for: .navigationBar)
         // iOS turns the edge swipe back off with the bar hidden: setup turns it back on where Back is a plain step back.
         .background(SetupSwipeBack(enabled: SetupSwipeBack.allowed(page)).frame(width: 0, height: 0))
+        }
     }
 }
 
@@ -114,6 +127,19 @@ struct SetupSwipeBack: UIViewControllerRepresentable {
             if let before, before() { return false }
             return true
         }
+    }
+}
+
+/// SetupPage's `reveal`: the line it brings into view.
+enum SetupReveal {
+    /// The id of the view holding the line.
+    static let id = "setup-reveal"
+
+    /// OnboardingScreen's problemShown (:2296-2300): a new line, or a different one, is brought into view; the same line
+    /// shown again isn't, and none clears it so its next arrival is.
+    static func bringsIntoView(old: String?, new: String?) -> Bool {
+        guard let new, !new.isEmpty else { return false }
+        return new != old
     }
 }
 

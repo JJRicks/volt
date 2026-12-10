@@ -4,7 +4,8 @@
 //
 // One iPhone rule for the footer (the sheets parity pass, G12): pinned to the sheet's foot while everything fits; when it
 // doesn't (the largest text sizes, a short screen) the buttons follow the text in the scroll instead, so they never sit
-// over the words.
+// over the words. A sheet that stands for an AlertDialog over a scrolling list (Compare two rides) keeps them pinned
+// (`pinsFooter`): there the list scrolls between the title and the buttons, as the dialog's own.
 
 import SwiftUI
 import VoltKit
@@ -25,6 +26,8 @@ struct VoltSheetHeader: View {
     let close: (() -> Void)?
     /// The title's type: MainActivity.sheetContent's 20 sp, or the 22 sp of Rides' and Map settings' (VoltType.sheetTitleLarge).
     var titleType: VoltTypeSpec = VoltType.sheetTitle
+    /// Something at the title's end, before any close (Compare two rides' "n/2" pill, RidesScreen.chooseComparison).
+    var accessory: AnyView? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
@@ -37,6 +40,7 @@ struct VoltSheetHeader: View {
                 .foregroundStyle(VoltPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityAddTraits(.isHeader)
+            if let accessory { accessory }
             if let close {
                 Button(action: close) {
                     VoltLineIcon(key: "close", size: 14, fallback: "xmark")
@@ -66,6 +70,11 @@ struct VoltSheet<Content: View, Bottom: View>: View {
     var roundClose = true
     var close: (() -> Void)? = nil
     var titleType: VoltTypeSpec = VoltType.sheetTitle
+    /// VoltSheetHeader's accessory.
+    var accessory: AnyView? = nil
+    /// The footer stays at the sheet's foot even when the content is taller than the sheet (VoltSheetFit.flows): an
+    /// AlertDialog's buttons under its scrolling list (RidesScreen.chooseComparison), never after every row.
+    var pinsFooter = false
     @ViewBuilder let content: Content
     @ViewBuilder let bottom: Bottom
     @Environment(\.dismiss) private var dismiss
@@ -85,7 +94,9 @@ struct VoltSheet<Content: View, Bottom: View>: View {
     /// More than the sheet can show: the title scrolls with the words, so it is never squeezed over them.
     private var tight: Bool { VoltSheetFit.tight(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad) }
     /// ...and the footer follows the words too, unless the keyboard is up (VoltSheetFit.flows).
-    private var flows: Bool { VoltSheetFit.flows(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad) }
+    private var flows: Bool {
+        VoltSheetFit.flows(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad, pinsFooter: pinsFooter)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -131,7 +142,7 @@ struct VoltSheet<Content: View, Bottom: View>: View {
     }
 
     private var header: some View {
-        VoltSheetHeader(title: title, close: roundClose ? close ?? { dismiss() } : nil, titleType: titleType)
+        VoltSheetHeader(title: title, close: roundClose ? close ?? { dismiss() } : nil, titleType: titleType, accessory: accessory)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
     }
 
@@ -176,21 +187,25 @@ struct VoltSheetNote: View {
 struct VoltDialogButtons: View {
     var negative: (title: String, id: String, action: () -> Void)? = nil
     let positive: (title: String, id: String, action: () -> Void)
+    /// The positive button can be used (a dialog's BUTTON_POSITIVE.setEnabled); off, it is drawn in the faint colour.
+    var positiveEnabled = true
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 if let negative { button(negative, color: VoltPalette.muted, full: false) }
-                button(positive, color: VoltPalette.accentText, full: false)
+                button(positive, color: positiveColor, full: false).disabled(!positiveEnabled)
             }
             VStack(spacing: 6) {
-                button(positive, color: VoltPalette.accentText, full: true)
+                button(positive, color: positiveColor, full: true).disabled(!positiveEnabled)
                 if let negative { button(negative, color: VoltPalette.muted, full: true) }
             }
         }
         .font(VoltType.button.font)
     }
+
+    private var positiveColor: Color { positiveEnabled ? VoltPalette.accentText : MoreRowIcon.dim }
 
     private func button(_ b: (title: String, id: String, action: () -> Void), color: Color, full: Bool) -> some View {
         Button(action: b.action) {
@@ -213,7 +228,8 @@ struct VoltDialogButtons: View {
 ///   shortfall is added to the detent. It only ever grows, so the two shapes can't take turns.
 /// - The footer: pinned to the sheet's foot while everything fits; it follows the content in the scroll only when the
 ///   sheet is short by more than that (the largest text, a short screen), so the buttons never sit over the words
-///   (G12). With the keyboard up the buttons stay pinned above it: Set PIN's Next must stay in reach.
+///   (G12). With the keyboard up the buttons stay pinned above it: Set PIN's Next must stay in reach. A sheet that
+///   `pinsFooter` (an AlertDialog's list: Compare two rides) never moves them: the list scrolls above them.
 /// - The title: short like that (keyboard or not), the title scrolls with the words too. A title that is five lines at
 ///   the largest text on an iPhone SE was otherwise squeezed into what the scroll left it and drawn over the words.
 enum VoltSheetFit {
@@ -244,9 +260,9 @@ enum VoltSheetFit {
         return short > 1 && short > footRoom(min(safeBottom, keyboardInset)) - pad
     }
 
-    /// The footer follows the content: tight, and no keyboard.
-    static func flows(wanted: CGFloat, available: CGFloat, safeBottom: CGFloat, pad: CGFloat) -> Bool {
-        !keyboardUp(safeBottom) && tight(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad)
+    /// The footer follows the content: tight, no keyboard, and a sheet that doesn't pin its footer.
+    static func flows(wanted: CGFloat, available: CGFloat, safeBottom: CGFloat, pad: CGFloat, pinsFooter: Bool = false) -> Bool {
+        !pinsFooter && !keyboardUp(safeBottom) && tight(wanted: wanted, available: available, safeBottom: safeBottom, pad: pad)
     }
 }
 

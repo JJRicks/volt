@@ -8,6 +8,7 @@
 // live only in this sheet's state, are never logged or shown, and are cleared when it closes.
 
 import SwiftUI
+import UIKit
 import VoltKit
 
 struct SetPinSheet: View {
@@ -60,6 +61,9 @@ struct SetPinSheet: View {
                     .accessibilityLabel(stepTwo ? SecurityText.pinRepeatHint : SecurityText.pinEnterHint)
                     .accessibilityValue("\(typed.count)/4")
                     .accessibilityIdentifier("pin-field")
+                    // MoreScreen.setPin's keypad ✓ (IME_ACTION_DONE, :2209-2212, D23): the iPhone's number pad has no
+                    // action key, so a bar above it carries one, named and enabled as Next (Set PIN on step two).
+                    .background(PinKeyBar(title: SetPinKey.title(stepTwo: stepTwo), enabled: SetPinKey.enabled(typed), action: next))
                     .onChange(of: typed) { _, value in
                         let digits = String(value.filter { $0.isASCII && $0.isNumber }.prefix(4))
                         if digits != value { typed = digits }
@@ -81,7 +85,7 @@ struct SetPinSheet: View {
                     .buttonStyle(VoltSecondaryButtonStyle())
                 Button(stepTwo ? SecurityText.pinSet : SecurityText.next, action: next)
                     .buttonStyle(VoltPrimaryButtonStyle())
-                    .disabled(typed.count != 4)
+                    .disabled(!SetPinKey.enabled(typed))
                     .accessibilityIdentifier("pin-next")
             }
         }
@@ -116,6 +120,91 @@ struct SetPinSheet: View {
         self.first = nil
         typed = ""
         dismiss()
+    }
+}
+
+/// The keyboard bar's action key (Android's keypad ✓): Next, then Set PIN; usable once four digits are typed, as the
+/// sheet's own button.
+enum SetPinKey {
+    static func title(stepTwo: Bool) -> String { stepTwo ? SecurityText.pinSet : SecurityText.next }
+    static func enabled(_ typed: String) -> Bool { typed.count == 4 }
+}
+
+/// The PIN field's key bar (D23) as UIKit's input accessory on the field's own text field. SwiftUI's
+/// `ToolbarItemGroup(placement: .keyboard)` is never installed for this sheet on iOS 26 (no accessory, nothing in the
+/// floating bar, with or without a NavigationStack; RD1 finisher, Dec 9), so the bar is attached directly: this
+/// zero-size view finds the one text field next to it and gives it the toolbar. testThePinPadHasAnActionKey checks it.
+struct PinKeyBar: UIViewRepresentable {
+    let title: String
+    let enabled: Bool
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> Finder {
+        let view = Finder()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.bar = context.coordinator.toolbar
+        return view
+    }
+
+    func updateUIView(_ view: Finder, context: Context) {
+        context.coordinator.action = action
+        context.coordinator.key.title = title
+        context.coordinator.key.isEnabled = enabled
+        view.attach()
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void = {}
+        let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        private(set) lazy var key: UIBarButtonItem = {
+            let item = UIBarButtonItem(title: nil, style: .done, target: self, action: #selector(tap))
+            item.accessibilityIdentifier = "pin-key-next"
+            item.tintColor = UIColor(VoltPalette.accentText)
+            return item
+        }()
+
+        override init() {
+            super.init()
+            toolbar.items = [UIBarButtonItem(systemItem: .flexibleSpace), key]
+            toolbar.sizeToFit()
+        }
+
+        @objc private func tap() { action() }
+    }
+
+    final class Finder: UIView {
+        weak var bar: UIToolbar?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attach()
+            // The field's own UIKit view may join the window after this one.
+            DispatchQueue.main.async { [weak self] in self?.attach() }
+        }
+
+        /// The nearest ancestor holding exactly one text field: that field is the PIN's.
+        func attach() {
+            guard window != nil, let bar else { return }
+            var node = superview
+            while let container = node {
+                let fields = Self.fields(in: container)
+                if fields.count == 1, let field = fields.first {
+                    guard field.inputAccessoryView !== bar else { return }
+                    field.inputAccessoryView = bar
+                    if field.isFirstResponder { field.reloadInputViews() }
+                    return
+                }
+                if fields.count > 1 { return }
+                node = container.superview
+            }
+        }
+
+        static func fields(in view: UIView) -> [UITextField] {
+            (view as? UITextField).map { [$0] } ?? view.subviews.flatMap { fields(in: $0) }
+        }
     }
 }
 

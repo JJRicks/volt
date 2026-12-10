@@ -29,6 +29,17 @@ enum PageHeader {
         }
     }
 
+    /// The back link's narrow label ladder (#1051 r1 P3a; the owner's rule): the parent's full name on one line, else
+    /// its short name (Home's subjects have one, HubText.shortTitle) when that differs, else the arrow alone. Never a
+    /// name cut short or broken mid-word; VoiceOver always hears the full name.
+    static func rungs(_ page: String) -> [String] {
+        let full = title(page)
+        var rungs = [full]
+        if let short = HubPages.shortTitle(page), !short.isEmpty, short != full { rungs.append(short) }
+        rungs.append("")
+        return rungs
+    }
+
     /// What VoiceOver reads for the link: "Back to <page>" (HubText.backTo).
     static func spoken(_ title: String) -> String { TextCatalog.string("hub_back_to", title) }
 
@@ -70,15 +81,14 @@ struct PageBackLink: View {
 
     var body: some View {
         let found = PageHeader.parent(of: route, in: router.path)
-        let title = PageHeader.title(found ?? shown ?? HubPages.home)
+        let parent = found ?? shown ?? HubPages.home
+        let title = PageHeader.title(parent)
         Button { PageHeader.back(from: route, path: &router.path) } label: {
-            HStack(spacing: 0) {
-                VoltLineIcon(key: "back", size: PageHeader.glyph, fallback: "chevron.left")
-                Text(title)
-                    .font(VoltType.backLink.font)
-                    .lineLimit(1)
-                    .padding(.leading, PageHeader.glyphGap)
-                    .padding(.trailing, PageHeader.trailing)
+            // The first rung that fits on one line, whole (PageHeader.rungs).
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array(PageHeader.rungs(parent).enumerated()), id: \.offset) { _, words in
+                    rung(words)
+                }
             }
             .foregroundStyle(VoltPalette.accent)
             .frame(minHeight: PageHeader.rowHeight)
@@ -97,5 +107,21 @@ struct PageBackLink: View {
         .background(VoltPalette.background.ignoresSafeArea(edges: .top))
         .onAppear { if let found { shown = found } }
         .onChange(of: found) { _, now in if let now { shown = now } }
+    }
+
+    /// One rung: the arrow, and the words (none: the arrow alone, with its 48 pt target) at their own width.
+    private func rung(_ words: String) -> some View {
+        HStack(spacing: 0) {
+            VoltLineIcon(key: "back", size: PageHeader.glyph, fallback: "chevron.left")
+            if !words.isEmpty {
+                Text(words)
+                    .font(VoltType.backLink.font)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.leading, PageHeader.glyphGap)
+                    .padding(.trailing, PageHeader.trailing)
+            }
+        }
+        .frame(minWidth: words.isEmpty ? PageHeader.rowHeight : nil, alignment: .leading)
     }
 }
