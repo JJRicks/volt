@@ -148,11 +148,11 @@ final class RidingHonestyTests: XCTestCase {
     private func lockFrames() -> [MutationFrame] { transport.all.flatMap { $0.changes }.filter { $0.request.feature == "lock" } }
 
     private func word(_ bar: ControlPanel.LockBar, riding: Bool = true) -> String {
-        HomeLockDrawing.shownWord(knobLocked: bar.pendingLocks ?? (bar.state != .unlocked), bar: bar, waitSaysUpdating: riding)
+        LockWaitLook.shownWord(knobLocked: bar.pendingLocks ?? (bar.state != .unlocked), bar: bar, waitSaysUpdating: riding)
     }
 
     private func looksLocked(_ bar: ControlPanel.LockBar, riding: Bool = true) -> Bool {
-        HomeLockDrawing.looksLocked(knobLocked: bar.pendingLocks ?? (bar.state != .unlocked), bar: bar, waitSaysUpdating: riding)
+        LockWaitLook.looksLocked(knobLocked: bar.pendingLocks ?? (bar.state != .unlocked), bar: bar, waitSaysUpdating: riding)
     }
 
     /// Riding mode stopped with a Lock tap sent and its readback held back (the scooter answers after a second): the
@@ -276,6 +276,69 @@ final class RidingHonestyTests: XCTestCase {
         XCTAssertNotNil(host.open(app))
         host.riderClosed()
         XCTAssertEqual(homes, 2)
+    }
+
+    // MARK: (d) held words never replace a newer message; (e) a note from before riding mode floats
+
+    /// (d) Words held under the tune menu (a lock note that came while it was up) never replace a message said after them
+    /// ("Paused: storage full", said meanwhile): the newer one stays when the sheet closes and the held words go. With
+    /// nothing newer showing (the newer one already gone, or only an older one up), they show as before.
+    @MainActor func testHeldWordsNeverReplaceANewerMessage() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let m = open()
+        defer { m.close() }
+        stop(m)
+        XCTAssertTrue(m.openPicker())
+        m.lockBarNote("Lock not confirmed.")
+        XCTAssertEqual(m.heldWords, "Lock not confirmed.", "held under the sheet")
+        app.rides.notifyLong(L.ridePausedStorage)
+        let newer = try XCTUnwrap(app.rides.message)
+        m.pickerDismissed()
+        XCTAssertEqual(app.rides.message, newer, "the newer message stays")
+        XCTAssertNil(m.heldWords, "and the older held words go")
+        // The newer one gone by the time the sheet closes: nothing to replace, the held words show.
+        XCTAssertTrue(m.openPicker())
+        m.lockBarNote("Not this time.")
+        app.rides.notifyLong(L.ridePausedStorage)
+        app.rides.withdrawMessage(L.ridePausedStorage)
+        m.pickerDismissed()
+        XCTAssertEqual(app.rides.message?.text, "Not this time.")
+        // An older message up when the words were held: they are the newer, and replace it as before.
+        app.rides.notify("Older")
+        XCTAssertTrue(m.openPicker())
+        m.lockBarNote("Newest.")
+        m.pickerDismissed()
+        XCTAssertEqual(app.rides.message?.text, "Newest.")
+        // Riding mode's own words showing when a sheet opens, and nothing said meanwhile: they come back, as before.
+        XCTAssertTrue(m.openPicker())
+        XCTAssertEqual(m.heldWords, "Newest.")
+        m.pickerDismissed()
+        XCTAssertEqual(app.rides.message?.text, "Newest.")
+    }
+
+    /// (e) A lock note Home's bar already shows when riding mode opens (a Home-started change the scooter refused) floats
+    /// as riding mode appears, once; riding mode opened with no note floats nothing.
+    @MainActor func testALockNoteFromBeforeRidingModeFloatsWhenItAppears() throws {
+        pick(RidingLayout.FOCUS)
+        connect()
+        let quiet = open()
+        XCTAssertNil(app.rides.message, "no note, nothing floats")
+        quiet.close()
+        let c = try XCTUnwrap(app.connection)
+        let side = c.controls.lock.state
+        try XCTUnwrap(transport.scooter).refusesChanges = 1
+        c.lock(side != .locked)
+        for _ in 0..<40 where c.controls.lock.note == nil { clock.advance(250); settle() }
+        let note = try XCTUnwrap(c.controls.lock.note, "Home's bar has a note")
+        app.rides.withdrawMessage(app.rides.message?.text ?? "")
+        let m = open()
+        defer { m.close() }
+        let floated = try XCTUnwrap(app.rides.message, "the note floats as riding mode appears")
+        XCTAssertEqual(floated.text, note)
+        XCTAssertTrue(floated.long)
+        settle()
+        XCTAssertEqual(app.rides.message?.serial, floated.serial, "once")
     }
 
     // MARK: renders

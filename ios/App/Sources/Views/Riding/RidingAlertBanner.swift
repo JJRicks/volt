@@ -91,7 +91,8 @@ struct RidingAlertBannerView: View {
                         .frame(width: RidingAlertMetrics.height, height: RidingAlertMetrics.height)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.voltRow)
+                // On the banner's accent capsule: the disc's white at 45/255 (a row tint wouldn't show on the accent).
+                .buttonStyle(.voltDisc(onAccent: true))
                 .accessibilityLabel(TextCatalog.string("riding_alert_close"))
                 .accessibilityIdentifier("riding_alert_close")
             }

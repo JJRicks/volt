@@ -247,28 +247,40 @@ final class RidingModel: ObservableObject {
     /// Words that arrived under a sheet (or were showing when one opened), shown when the last sheet closes. Android's
     /// toast floats over its dialogs; here a sheet would hide the message for its whole 3.5 s, so it waits instead.
     private(set) var heldWords: String?
+    /// The app's message count when the words were held (RideController.lastMessageSerial): a message said after it is
+    /// newer than the held words, and they never replace it (RB4 (d): a refusal held under the tune menu would otherwise
+    /// take the place of "Paused: storage full" said meanwhile).
+    private var heldAfter = 0
     /// The serial of the message this model floated, so a sheet opening takes down only riding mode's own words.
     private var floatedSerial: Int?
 
     /// Lock's words as Volt's floating message, for Android's long toast's 3.5 s, or held while a sheet is up.
     private func float(_ words: String) {
         guard !closed else { return }
-        if sheetUp { heldWords = words; return }
+        if sheetUp { hold(words); return }
         heldWords = nil
         app?.rides.notifyLong(words)
         floatedSerial = app?.rides.message?.serial
     }
 
-    /// A sheet opened or closed: words showing go under the opened sheet's hold; held words show once none is up.
+    private func hold(_ words: String) {
+        heldWords = words
+        heldAfter = app?.rides.lastMessageSerial ?? 0
+    }
+
+    /// A sheet opened or closed: words showing go under the opened sheet's hold; held words show once none is up, unless
+    /// a newer message is showing by then.
     func sheetsChanged() {
         guard !closed else { heldWords = nil; return }
         if sheetUp {
             if let m = app?.rides.message, m.serial == floatedSerial {
-                heldWords = m.text
+                hold(m.text)
                 floatedSerial = nil
                 app?.rides.withdrawMessage(m.text)
             }
         } else if let words = heldWords {
+            // A newer message showing now (said while the sheet was up): the held words are older, and go.
+            if let shown = app?.rides.message, shown.serial > heldAfter { heldWords = nil; return }
             float(words)
         }
     }
@@ -528,6 +540,9 @@ final class RidingModel: ObservableObject {
         brightness.start(clock.nowMs)
         refresh()
         schedule()
+        // A note Home's lock bar already shows (a Home-started change that failed or wasn't confirmed): riding mode's switch
+        // has no line for it, so it floats as it would have had it come with riding mode up (RB4 (e)).
+        lockBarNote(app?.connection?.controls.lock.note)
     }
 
     private func schedule() {

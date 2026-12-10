@@ -167,7 +167,8 @@ struct RidingLock: View {
         // it waits, and until the scooter reads the change back, the bar says Updating…, never Locked or Unlocked.
         LockBarView(bar: RidingLock.bar(model, connection), connect: nil,
                     toggle: { model.lockTap($0) }, cancel: nil, compact: true, height: RidingMetrics.touch,
-                    refusalWarning: RidingLock.barWarns, noteBelow: false, waitSaysUpdating: true)
+                    refusalWarning: RidingLock.barWarns, noteBelow: false)
+            .environment(\.lockWaitSaysUpdating, true)
             .frame(maxWidth: .infinity)
             // Android's riding lock is the switch alone: a note the bar gets floats at the foot instead (pumpLockQueue's toast).
             .onChange(of: connection.controls.lock.note) { _, note in model.lockBarNote(note) }

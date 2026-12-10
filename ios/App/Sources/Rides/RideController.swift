@@ -1087,6 +1087,8 @@ final class RideController: ObservableObject {
     func notifyLong(_ text: String) { say(text, long: true) }
     /// Takes down `text` if it is the message up now (a progress line whose answer has come).
     func withdrawMessage(_ text: String) { if message?.text == text { message = nil } }
+    /// The count of messages said so far (each message's serial): one said after a look at it is newer.
+    var lastMessageSerial: Int { messageSerial }
 
     private func say(_ text: String, long: Bool = false) {
         messageSerial += 1
