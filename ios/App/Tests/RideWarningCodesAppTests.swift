@@ -124,7 +124,7 @@ final class RideWarningCodesAppTests: XCTestCase {
         XCTAssertTrue(holding && reader.reading, "the codes read started")
         // Expand's full chart while the codes read is held: the chart queue never waits behind it.
         var series: [RideChartData.Series]?
-        let full = rides.loadFullChart(seeded.four, miles: false, inferRegen: false) { s, _ in series = s }
+        let full = rides.loadFullChart(seeded.four, miles: false, inferRegen: false) { s in series = s }
         spin { series != nil }
         XCTAssertNotNil(series, "the full chart loaded with the codes read still running")
         XCTAssertTrue(reader.reading)

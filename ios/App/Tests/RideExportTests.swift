@@ -239,8 +239,8 @@ final class RideExportTests: XCTestCase {
         let id = try seed(rows: 1500)
         let hold = DispatchSemaphore(value: 0)
         RideController.chartQueue.async { hold.wait() }
-        var got: [RideChartData.Series]?, done = false, leftOut = true
-        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; leftOut = $1; done = true }
+        var got: [RideChartData.Series]?, done = false
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; done = true }
         rides.queue.sync { }
         rides.queue.sync { }                  // the replay waits on the chart queue, not here
         XCTAssertFalse(done)
@@ -251,7 +251,8 @@ final class RideExportTests: XCTestCase {
         XCTAssertEqual(power.values.count, 1500, "every kept point")
         let preview = try XCTUnwrap(try RideLibrary(directory: root.appendingPathComponent("rides")).trend(id))
         XCTAssertLessThanOrEqual(preview.count, RideStore.maxTrendPoints)
-        XCTAssertFalse(leftOut, "no phone journal")
+        // No phone journal at all: the ride loads without one (Android's load of a missing file is an empty track).
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rides.phoneDirectory.appendingPathComponent(id + "-phone.csv").path))
     }
 
     /// #733 F06: a phone series chosen in the ride's chart has data in the full chart, at once (the preview, with the
@@ -276,27 +277,36 @@ final class RideExportTests: XCTestCase {
         XCTAssertEqual(atOnce.first { $0.key == "elevation" }?.available, true)
         XCTAssertEqual(RideChartFullView.previewSeries(preview, phone: nil, miles: false, inferRegen: false).first { $0.key == "gps_speed" }?.available,
                        false, "without the track: no data (the gap this closes)")
-        var got: [RideChartData.Series]?, leftOut = true, done = false
-        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; leftOut = $1; done = true }
+        var got: [RideChartData.Series]?, done = false
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; done = true }
         spin { done }
         _ = load
         let speed = try XCTUnwrap(got?.first { $0.key == "gps_speed" })
         XCTAssertTrue(speed.available, "the full load draws GPS speed")
         XCTAssertEqual(speed.values.compactMap(\.value).count, 119, "every fix")
-        XCTAssertEqual(got?.first { $0.key == "elevation" }?.available, true)
-        XCTAssertFalse(leftOut, "the phone journal drawn whole: All samples")
+        XCTAssertEqual(got?.first { $0.key == "elevation" }?.available, true, "the phone journal drawn whole: All samples")
     }
 
-    /// A phone journal that can't be read: its lines aren't drawn, so the chart doesn't claim all samples.
-    func testAPhoneJournalIsReportedAsLeftOut() throws {
+    /// A phone journal that's there but can't be read fails the whole load, as Android's loadFull does (loadSnapshot's
+    /// IOException in the same try as the ride's detail, RidesScreen.java:1576-1606): the chart keeps its preview and
+    /// offers Preview · Retry, never "All samples" without the phone lines. Once it can be read, Retry loads it all.
+    func testAnUnreadablePhoneJournalFailsTheFullLoad() throws {
         let id = try seed()
         // A journal that can't be read at all (a folder where the file should be).
-        try FileManager.default.createDirectory(at: rides.phoneDirectory.appendingPathComponent(id + "-phone.csv"), withIntermediateDirectories: true)
-        var leftOut = false, done = false
-        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { leftOut = $1; done = true }
+        let phone = rides.phoneDirectory.appendingPathComponent(id + "-phone.csv")
+        try FileManager.default.createDirectory(at: phone, withIntermediateDirectories: true)
+        var got: [RideChartData.Series]? = [], done = false
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; done = true }
         spin { done }
         _ = load
-        XCTAssertTrue(leftOut)
+        XCTAssertNil(got, "failed: Preview · Retry")
+        // Retry once it reads: the whole ride.
+        try FileManager.default.removeItem(at: phone)
+        done = false
+        let again = rides.loadFullChart(id, miles: false, inferRegen: false) { got = $0; done = true }
+        spin { done }
+        _ = again
+        XCTAssertNotNil(got, "loaded: All samples")
     }
 
     /// Leaving the full chart cancels its read without a late answer.
@@ -305,7 +315,7 @@ final class RideExportTests: XCTestCase {
         let hold = DispatchSemaphore(value: 0)
         RideController.chartQueue.async { hold.wait() }
         var answered = false
-        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { _, _ in answered = true }
+        let load = rides.loadFullChart(id, miles: false, inferRegen: false) { _ in answered = true }
         load.cancel()
         hold.signal()
         RideController.chartQueue.sync { }
