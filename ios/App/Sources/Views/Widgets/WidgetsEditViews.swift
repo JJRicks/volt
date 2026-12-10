@@ -46,6 +46,16 @@ struct WidgetsHeaderActions: View {
     @ObservedObject var editor: WidgetsEditor
     let openRide: (() -> Void)?
     let rideInline: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The pencil and Done: the page glides to its new layout over 210 ms while the controls pop and fade
+    /// (EditTransition); at once with Reduce Motion.
+    private func toggle() {
+        VoltMotion.animate(reduce: reduceMotion, WidgetsEditMotion.standard(WidgetsEditMotion.glideMs)) { editor.toggleEditing() }
+    }
+
+    /// How a header control comes and goes with editing (EditTransition: the controls pop in; the old ones fade).
+    private var comes: AnyTransition { WidgetsEditMotion.handleTransition(delayMs: 0, reduce: reduceMotion) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -59,24 +69,32 @@ struct WidgetsHeaderActions: View {
                 }
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
-                Button { editor.toggleEditing() } label: {
-                    Text(TextCatalog.string("common_done")).font(VoltTypeSpec(.bold, 15, .headline).font).lineLimit(1).fixedSize()
-                        .foregroundStyle(.white).padding(.horizontal, 18).frame(minHeight: 44)
+                .transition(comes)
+                // Ui.editToggle's done pill: 14 bold on the accent, 20 at each side, at least 38 tall, in the 48 target.
+                Button { toggle() } label: {
+                    Text(TextCatalog.string("common_done")).font(VoltTypeSpec(.bold, 14, .headline).font).lineLimit(1).fixedSize()
+                        .foregroundStyle(.white).padding(.horizontal, 20).padding(.vertical, 6).frame(minHeight: 38)
                         .background(Capsule().fill(VoltPalette.accent))
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.voltPill(onAccent: true))
                 .accessibilityLabel(TextCatalog.string("dashboard_finish_editing"))
                 .accessibilityIdentifier("widgets-done")
+                .transition(comes)
             } else {
                 if rideInline, let openRide { WidgetsRideButton(action: openRide) }
-                Button { editor.toggleEditing() } label: {
-                    Image(systemName: "pencil").font(.system(size: 19, weight: .regular)).foregroundStyle(VoltPalette.text)
-                        .frame(width: 44, height: 44).background(Circle().fill(VoltPalette.surface))
+                // Ui.editToggle's round pencil: the 17 pt line pencil on a 38 pt disc (the surface in dark, raised in light)
+                // in the 48 target.
+                Button { toggle() } label: {
+                    VoltLineIcon(key: "pencil", size: 17).foregroundStyle(VoltPalette.text)
+                        .frame(width: 38, height: 38).background(Circle().fill(WidgetsRenamePencil.disc))
                         .frame(width: 48, height: 48).contentShape(Circle())
                 }
                 .buttonStyle(.voltDisc)
                 .accessibilityLabel(TextCatalog.string("dashboard_edit_dashboard"))
                 .accessibilityIdentifier("widgets-edit")
+                .transition(comes)
             }
         }
     }
@@ -121,7 +139,8 @@ struct WidgetsEditTools: View {
         .sheet(isPresented: $adding, onDismiss: { newOptions = picked; picked = nil }) {
             WidgetsPaletteSheet(editor: editor) { picked = $0 }
         }
-        .sheet(item: Binding(get: { newOptions.map(WidgetRef.init) }, set: { newOptions = $0?.widget })) { ref in
+        // Once a new card's options have closed, the card it added is brought into view (revealAddedWidget).
+        .sheet(item: Binding(get: { newOptions.map(WidgetRef.init) }, set: { newOptions = $0?.widget }), onDismiss: { editor.optionsClosed() }) { ref in
             WidgetOptionsSheet(editor: editor, widget: ref.widget, adding: true)
         }
         .sheet(isPresented: $arranging) { WidgetsLayoutSheet(editor: editor, openHomeStyle: openHomeStyle) }
@@ -200,14 +219,14 @@ struct WidgetEditBar<Grip: View>: View {
         let name = DashboardConfig.displayTitle(widget)
         let canCopy = DashboardEdits.canDuplicate(editor.config, widget)
         let r = WidgetEditBar.rule(width: width, height: height, type: widget.type)
-        let gear = WidgetEditSquare(symbol: "gearshape", ink: VoltPalette.surface,
+        let gear = WidgetEditSquare(key: "gear", ink: VoltPalette.surface,
                                     label: TextCatalog.string("dashboard_options_for", name), action: options)
         // Off, Duplicate's tooltip says why: one lock card, or the widget limit (EditorBar).
-        let copy = WidgetEditSquare(symbol: "plus.square.on.square", ink: VoltPalette.surface,
+        let copy = WidgetEditSquare(key: "copy", ink: VoltPalette.surface,
                                     label: TextCatalog.string("dashboard_duplicate_named", name),
                                     tooltip: WidgetEditBar.duplicateTooltip(type: widget.type, count: editor.config.widgets.count), enabled: canCopy) { editor.duplicate(widget) }
             .opacity(canCopy ? 1 : 0.42)
-        let remove = WidgetEditSquare(symbol: "trash", ink: WidgetEditSquareLook.removeInk,
+        let remove = WidgetEditSquare(key: "trash", ink: WidgetEditSquareLook.removeInk,
                                       label: TextCatalog.string("dashboard_remove_named", name)) { editor.remove(widget) }
         // The compact rail's gear: Edit, Duplicate and Remove by name (showActions).
         let menu = Menu {
@@ -216,7 +235,7 @@ struct WidgetEditBar<Grip: View>: View {
                 .disabled(!canCopy)
             Button(role: .destructive) { editor.remove(widget) } label: { Label(TextCatalog.string("dashboard_remove_widget"), systemImage: "trash") }
         } label: {
-            WidgetEditSquareLook(symbol: "gearshape", ink: VoltPalette.surface)
+            WidgetEditSquareLook(key: "gear", ink: VoltPalette.surface)
         }
         .accessibilityLabel(TextCatalog.string("dashboard_options_for", name))
         Group {
@@ -261,13 +280,17 @@ extension EnvironmentValues {
 
 struct WidgetEditSquareLook: View {
     @Environment(\.widgetEditTarget) private var target
-    /// Remove's glyph: Android's accentDeep (#A8161C light, #B81B22 dark).
+    /// Remove's glyph (EditorBar.overlay): Android's accentDeep in dark (#B81B22), the danger red 40% toward white in
+    /// light (blend(#C21F2E, white, .4) = #DA7982).
     static let removeInk = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0xB8 / 255, green: 0x1B / 255, blue: 0x22 / 255, alpha: 1)
-        : UIColor(red: 0xA8 / 255, green: 0x16 / 255, blue: 0x1C / 255, alpha: 1) })
-    let symbol: String
+        : UIColor(red: 0xDA / 255, green: 0x79 / 255, blue: 0x82 / 255, alpha: 1) })
+    /// The glyph's side (EditorBar.overlay: a 17 dp GlyphView on the 30 dp square).
+    static let glyph: CGFloat = 17
+    /// Android's line glyph (Ui.drawSymbol): "grip" (2 x 3 dots), "gear", "copy" or "trash".
+    let key: String
     let ink: Color
     var body: some View {
-        Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
+        VoltLineIcon(key: key, size: WidgetEditSquareLook.glyph).foregroundStyle(ink)
             .frame(width: 30, height: 30)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(VoltPalette.text))
             // The drawn square: over a note's text only it keeps the tap (WidgetNoteTarget, #927 r1 F01).
@@ -279,14 +302,14 @@ struct WidgetEditSquareLook: View {
 /// One of the editor bar's squares (EditorBar.overlay): a tap acts; a long press shows its label (Android's tooltip), or
 /// `tooltip` when given (Duplicate's reason it's off).
 struct WidgetEditSquare: View {
-    let symbol: String
+    let key: String
     let ink: Color
     let label: String
     var tooltip: String? = nil
     var enabled = true
     let action: () -> Void
     var body: some View {
-        WidgetEditSquareLook(symbol: symbol, ink: ink)
+        WidgetEditSquareLook(key: key, ink: ink)
             .widgetTooltipControl(label, tooltip: tooltip ?? label, enabled: enabled, action: action)
     }
 }
@@ -613,10 +636,11 @@ struct WidgetsLayoutSheet: View {
                     transfers
                 }
                 Section(TextCatalog.string("dashboard_default_layout")) {
+                    // restoreDefaults: the sheet closes either way, and Home's notice says so (with Undo when it joined
+                    // Undo): WidgetsNoticePill.
                     Button {
-                        let recorded = editor.restoreDefaults()
-                        notice = recorded ? nil : TextCatalog.string("dashboard_defaults_restored")
-                        if recorded { dismiss() }
+                        editor.restoreDefaults()
+                        dismiss()
                     } label: {
                         Label(TextCatalog.string("dashboard_restore_defaults"), systemImage: "arrow.counterclockwise")
                     }
@@ -980,5 +1004,79 @@ struct DashboardColumnChoices: View {
         .accessibilityLabel(WidgetsLayoutSheet.columnsLabel(choice, available))
         .accessibilityAddTraits(choice == selected ? .isSelected : [])
         .accessibilityIdentifier("dashboard-columns-\(choice)")
+    }
+}
+
+// MARK: the notice
+
+/// Restore default widgets' notice (DashboardScreen.showNotice): a pill at the foot of the page, 12 above the home
+/// indicator and 16 in from the sides, sliding 24 pt up over 220 ms as it comes and back down over 160 ms as it goes.
+/// It reads "Defaults restored", with Undo when the restore joined Undo, for 5 s (2.5 s without Undo), and VoiceOver
+/// hears it. The words are looked up as it's drawn.
+struct WidgetsNoticeLayer: View {
+    @ObservedObject var editor: WidgetsEditor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let travel: CGFloat = 24
+    static let inMs = 220, outMs = 160
+
+    var body: some View {
+        ZStack {
+            if let notice = editor.notice {
+                WidgetsNoticePill(undo: notice.undo) { editor.noticeUndo() }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                    .transition(reduceMotion ? .identity
+                                : .asymmetric(insertion: AnyTransition.offset(y: WidgetsNoticeLayer.travel).combined(with: .opacity)
+                                                .animation(WidgetsEditMotion.standard(WidgetsNoticeLayer.inMs)),
+                                              removal: AnyTransition.offset(y: WidgetsNoticeLayer.travel).combined(with: .opacity)
+                                                .animation(WidgetsEditMotion.standard(WidgetsNoticeLayer.outMs))))
+                    .id(notice.serial)
+                    .task(id: notice.serial) {
+                        UIAccessibility.post(notification: .announcement, argument: TextCatalog.string("dashboard_defaults_restored"))
+                        try? await Task.sleep(nanoseconds: UInt64(WidgetsEditor.noticeSeconds(notice) * 1_000_000_000))
+                        if !Task.isCancelled { editor.noticeEnded(notice.serial) }
+                    }
+            }
+        }
+    }
+}
+
+/// The notice's pill: 14 pt words on the text colour (light) or raised (dark), 14 pt corners, at least 48 tall, 16 in at
+/// the start; Undo in bold, the accent (dark) or the accent 35% toward white (light), in its own 48 x 64 target.
+struct WidgetsNoticePill: View {
+    let undo: Bool
+    let action: () -> Void
+
+    static let fill = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x2A2B28) : UIColor(hex: 0x161716) })
+    static let words = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xF4F5F0) : UIColor(hex: 0xF3F3F0) })
+    /// blend(accent #D3252A, white, .35) in light; the accent (#E32B2F) in dark.
+    static let undoInk = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xE32B2F) : UIColor(hex: 0xE27175) })
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(TextCatalog.string("dashboard_defaults_restored"))
+                .font(VoltTypeSpec(.regular, 14, .subheadline).font)
+                .foregroundStyle(WidgetsNoticePill.words)
+                .fixedSize(horizontal: false, vertical: true)
+            if undo {
+                Button(action: action) {
+                    Text(TextCatalog.string("dashboard_undo"))
+                        .font(VoltTypeSpec(.bold, 14, .subheadline).font)
+                        .foregroundStyle(WidgetsNoticePill.undoInk)
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 64, minHeight: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(VoltPressStyle(tint: VoltPalette.accent.opacity(50.0 / 255), shape: .rounded(12)))
+                .accessibilityIdentifier("dashboard-notice-action")
+            }
+        }
+        .padding(.leading, 16).padding(.trailing, undo ? 4 : 16)
+        .frame(minHeight: 48)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(WidgetsNoticePill.fill)
+            .shadow(color: .black.opacity(0.19), radius: 6, y: 3))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("dashboard-notice")
     }
 }

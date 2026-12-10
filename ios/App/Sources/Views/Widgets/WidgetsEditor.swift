@@ -21,6 +21,38 @@ final class WidgetsEditor: ObservableObject {
     /// Where editing is kept across launches (Android's dashboard_editing, this device only); nil keeps it in memory.
     private let remember: ((Bool) -> Void)?
 
+    // MARK: what Home shows for a moment (parity A7, A9, A10, A11)
+
+    /// Why the cards' content opacity last changed, so each card fades on Android's clock for that cause (EditTransition,
+    /// Grid.beginGesture, Grid.finishGesture).
+    enum ContentCause: Equatable { case entering, leaving, lifted(String), dropped(String) }
+    private(set) var contentCause: ContentCause = .entering
+
+    /// A card added from the palette (its options' Save) to bring into view once the options sheet has closed
+    /// (DashboardScreen.pendingAddedWidgetId, then revealWidgetId).
+    struct Reveal: Equatable { let id: String; let serial: Int }
+    private var pendingReveal: String?
+    @Published private(set) var reveal: Reveal?
+
+    /// The card just removed and where it was, for its 200 ms ghost (WidgetRemovalEffect).
+    struct Removal: Equatable {
+        let widget: DashboardConfig.Widget
+        let cell: DashboardLayout.Cell
+        let serial: Int
+        static func == (a: Removal, b: Removal) -> Bool { a.serial == b.serial }
+    }
+    @Published private(set) var removal: Removal?
+
+    /// Home's bottom notice after Restore default widgets (DashboardScreen.showNotice): "Defaults restored", with Undo
+    /// when the restore joined Undo. Its words are looked up when drawn, never kept here.
+    struct Notice: Equatable { let undo: Bool; let serial: Int }
+    @Published private(set) var notice: Notice?
+    /// How long the notice stays (showNotice: 5 s with an action, 2.5 s without).
+    static func noticeSeconds(_ notice: Notice) -> Double { notice.undo ? 5 : 2.5 }
+
+    private var serial = 0
+    private func nextSerial() -> Int { serial += 1; return serial }
+
     init(config: DashboardConfig, editing: Bool = false, remember: ((Bool) -> Void)? = nil) {
         self.config = config
         self.editing = editing
@@ -28,15 +60,27 @@ final class WidgetsEditor: ObservableObject {
         // A Restore defaults still pending from before a relaunch comes back into Undo (resumeRestoreUndo).
         DashboardRestoreUndo.resume(config, editing: editing, history: history)
         seenSteps = history.recordedSteps
+        // resumeRestoreUndo: the restore's Undo, back after a relaunch, is offered again while editing.
+        if editing && history.canUndo { notice = Notice(undo: true, serial: nextSerial()) }
     }
 
     /// The history's recorded steps as last seen: a newer one ends a pending Restore defaults Undo (recordEdit).
     private var seenSteps = 0
 
-    private func changed() {
-        if history.recordedSteps != seenSteps {
+    /// moments: whether this change ends the notice, the reveal and the last ghost. Every render does (render: hideNotice,
+    /// cancelWidgetReveal); a move or resize under way doesn't render, so it ends them only once it records a step
+    /// (recordEdit: hideNotice).
+    private func changed(moments: Bool = true) {
+        let recorded = history.recordedSteps != seenSteps
+        if recorded {
             seenSteps = history.recordedSteps
             DashboardRestoreUndo.clear(config)
+        }
+        if moments || recorded {
+            notice = nil
+            reveal = nil
+            pendingReveal = nil
+            removal = nil
         }
         revision += 1
     }
@@ -47,6 +91,7 @@ final class WidgetsEditor: ObservableObject {
         history.clear()
         DashboardRestoreUndo.clear(config)
         editing.toggle()
+        contentCause = editing ? .entering : .leaving
         remember?(editing)
         changed()
     }
@@ -61,6 +106,7 @@ final class WidgetsEditor: ObservableObject {
         history.clear()
         DashboardRestoreUndo.clear(config)
         editing = on
+        contentCause = on ? .entering : .leaving
         changed()
     }
 
@@ -70,14 +116,15 @@ final class WidgetsEditor: ObservableObject {
         guard editing else { return }
         cancelGesture()
         gesture = DashboardEdits.begin(config, widget, columns: grid.columns, displayed: displayed, resize: resize)
-        changed()
+        contentCause = .lifted(widget.id)
+        changed(moments: false)
     }
 
     func drag(column: Int, row: Int) {
         guard var g = gesture else { return }
         if DashboardEdits.update(config, &g, DashboardEdits.moveTarget(g, column: column, row: row)) {
             gesture = g
-            changed()
+            changed(moments: false)
         }
     }
 
@@ -86,7 +133,7 @@ final class WidgetsEditor: ObservableObject {
         let target = DashboardEdits.resizeTarget(g, dw: dw, dh: dh, minimumWidth: minimumWidth, minimumHeight: minimumHeight)
         if DashboardEdits.update(config, &g, target) {
             gesture = g
-            changed()
+            changed(moments: false)
         }
     }
 
@@ -94,7 +141,8 @@ final class WidgetsEditor: ObservableObject {
         guard let g = gesture else { return }
         DashboardEdits.finish(config, g, commit: commit, history: history)
         gesture = nil
-        changed()
+        contentCause = .dropped(g.id)
+        changed(moments: false)
     }
 
     func cancelGesture() { finishGesture(commit: false) }
@@ -149,7 +197,34 @@ final class WidgetsEditor: ObservableObject {
     /// writes nothing more: an unchanged Save never replaces a kept unreadable dashboard (DashboardConfig.keepingUnreadable).
     @discardableResult
     func optionsSave(_ widget: DashboardConfig.Widget, adding: Bool) -> Bool {
-        adding ? add(widget) : false
+        guard adding, add(widget) else { return false }
+        // Revealed once the options sheet has closed (revealIfAdded, then the dialog's dismissal returns focus).
+        pendingReveal = widget.id
+        return true
+    }
+
+    /// The new card's options sheet has closed: a card it added is brought into view now (revealAddedWidget).
+    func optionsClosed() {
+        guard let id = pendingReveal else { return }
+        pendingReveal = nil
+        guard editing, config.widgets.contains(where: { $0.id == id }) else { return }
+        reveal = Reveal(id: id, serial: nextSerial())
+    }
+
+    /// The reveal ended or was cancelled (a touch, the page left): nothing more to bring into view.
+    func revealEnded(_ serial: Int) { if reveal?.serial == serial { reveal = nil } }
+
+    /// The ghost has played: it's dropped.
+    func removalEnded(_ serial: Int) { if removal?.serial == serial { removal = nil } }
+
+    /// The notice's time is up, or it was dismissed.
+    func noticeEnded(_ serial: Int) { if notice?.serial == serial { notice = nil } }
+
+    /// The notice's Undo (offerRestoreUndo's action): the notice goes; the restore is undone while editing still can.
+    func noticeUndo() {
+        notice = nil
+        guard editing, canUndo else { return }
+        step(forward: false)
     }
 
     /// A change in a card's options (changedWidget): saved, and Home redrawn. Options never join Undo, as on Android.
@@ -170,8 +245,11 @@ final class WidgetsEditor: ObservableObject {
     func remove(_ widget: DashboardConfig.Widget) {
         guard editing else { return }
         cancelGesture()
+        let at = displayed.first { $0.id == widget.id }
         DashboardEdits.remove(config, widget, history: history)
         changed()
+        // removeWidget: the card's ghost where it was (only a card that was shown).
+        if let at, !config.widgets.contains(where: { $0 === widget }) { removal = Removal(widget: widget, cell: at, serial: nextSerial()) }
     }
 
     func resize(_ widget: DashboardConfig.Widget, w: Int, h: Int) {
@@ -200,6 +278,8 @@ final class WidgetsEditor: ObservableObject {
             DashboardRestoreUndo.remember(config, previousWidgets: previous, columns: columns)
         }
         changed()
+        // The Layout sheet closes and the notice slides up: with Undo when the restore joined Undo (offerRestoreUndo).
+        notice = Notice(undo: recorded, serial: nextSerial())
         return recorded
     }
 

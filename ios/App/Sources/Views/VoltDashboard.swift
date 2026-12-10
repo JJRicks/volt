@@ -98,7 +98,10 @@ struct VoltDashboard: View {
                     // Widgets Home keeps its own header (status line, name, RIDE, Settings: DashboardScreen's toolbar).
                     widgetsHeader
                     // Add widget and Layout under the header while editing (DashboardScreen's tools row).
-                    if widgets.editing { WidgetsEditTools(editor: widgets, openHomeStyle: openHomeStyle) }
+                    if widgets.editing {
+                        WidgetsEditTools(editor: widgets, openHomeStyle: openHomeStyle)
+                            .transition(WidgetsEditMotion.handleTransition(delayMs: 0, reduce: reduceMotion))
+                    }
                     if let note = state.homeNote { noteTile(note.text, dismissable: note.dismissable) }
                     // Not while editing (DashboardScreen.refresh: find = !editing && ...).
                     if let findNearby, !editing { FindNearbyCard(text: findNearby.text, find: findNearby.find) }
@@ -170,9 +173,16 @@ struct VoltDashboard: View {
         #endif
         }
         // HubDock's hidden supplier: the dock goes while the dashboard is being edited (dashboard::editing).
-        .safeAreaInset(edge: .bottom, spacing: 0) { if let widgets, !widgets.editing { WidgetsDock(sheet: dockSheet) } }
+        // It goes and comes at once (HubDock.applyHidden before the frame), never with the edit transition's glide.
+        .safeAreaInset(edge: .bottom, spacing: 0) { if let widgets, !widgets.editing { WidgetsDock(sheet: dockSheet).transition(.identity) } }
+        // Restore default widgets' notice, at the foot of the page (DashboardScreen.showNotice).
+        .overlay(alignment: .bottom) {
+            if let widgets { WidgetsNoticeLayer(editor: widgets) }
+        }
         // The dock's All sheet, drawn over Home edge to edge while it shows (DragSheet over the window).
         .overlay { if widgets != nil { WidgetsDockSheetLayer(sheet: dockSheet) } }
+        // The dock's wide rule reads the window, not its own width (HubDock: expanded = Ui.wideLayout()).
+        .environment(\.widgetsWindowWidth, window.width)
         // The window's size, system bars included (Android 15's Configuration.screenWidthDp/screenHeightDp): TopArea.
         .onGeometryChange(for: CGSize.self) { p in
             CGSize(width: p.size.width + p.safeAreaInsets.leading + p.safeAreaInsets.trailing,
@@ -440,14 +450,13 @@ struct VoltDashboard: View {
                 // the text size): the name and its pencil take the whole width, Undo, Redo and Done go under them at the end.
                 nameRow(stacked: true)
                 if let widgets {
-                    WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: !typeSize.isAccessibilitySize)
+                    WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: true)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .padding(.top, 6)
                 }
             } else {
                 headerRow
             }
-            if widgets != nil, !editing, let openRide, typeSize.isAccessibilitySize { WidgetsRideButton(action: openRide).padding(.top, 6) }
         }
         .padding(.top, 4)
         .padding(.bottom, 4)
@@ -459,10 +468,10 @@ struct VoltDashboard: View {
     private var headerRow: some View {
         HStack(alignment: .center, spacing: 8) {
             nameRow(stacked: false)
-            // Widgets Home's header has the Ride button (DashboardScreen's header ride pill); at the largest text sizes
-            // it takes its own line under the name, so a long name never breaks inside a word.
+            // Widgets Home's header has the Ride button (DashboardScreen's header ride pill), which steps down to its icon
+            // alone on a tight header (RidingScreen.entry), as Android's: it never takes a line of its own.
             // Widgets Home's pencil, or Undo, Redo and Done while editing (DashboardScreen's header actions).
-            if let widgets { WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: !typeSize.isAccessibilitySize) }
+            if let widgets { WidgetsHeaderActions(editor: widgets, openRide: openRide, rideInline: true) }
             // Android's Widgets header is the name, RIDE and the gear: Search is the first row of the dock's All sheet
             // (HubDock.allSheet, WidgetsDock here), so the name keeps its room.
             if let openSettings, !editing {
@@ -491,6 +500,7 @@ struct VoltDashboard: View {
                     // First call on the row: its lines already fit the room, so the Spacer gets only what they leave.
                     headerName(fill: false).layoutPriority(1)
                     WidgetsRenamePencil { renaming = true }
+                        .transition(WidgetsEditMotion.handleTransition(delayMs: 0, reduce: reduceMotion))
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -17,7 +17,8 @@ struct VoltLineIcon: View {
     static let drawn: Set<String> = ["speed", "speed_max", "speed_average", "clock", "history", "bulb", "stats", "chart", "analytics",
                                      "battery", "rides", "route", "lock", "unlock", "bolt", "energy", "record", "chevron", "back",
                                      "shield", "bars", "wrench", "gear", "search", "walk", "scooter", "check", "close", "plus", "home",
-                                     "dashboard", "power", "bluetooth", "scan", "sound", "map", "copy", "hill"]
+                                     "dashboard", "power", "bluetooth", "scan", "sound", "map", "copy", "hill",
+                                     "more", "grip", "trash"]
 
     /// Riding mode's reading icons (RidingLayout.icon's keys that the shared set above doesn't draw): the chips, the
     /// labels' icon rung and Trace's key.
@@ -267,6 +268,20 @@ struct VoltLineIcon: View {
             // Two sheets: the front one whole, the back one's corner behind it (About's Licenses & attribution).
             strokes.addRoundedRect(in: CGRect(x: 8, y: 8, width: 13, height: 13), cornerSize: CGSize(width: 2, height: 2))
             strokes.addLines([CGPoint(x: 16, y: 5), CGPoint(x: 16, y: 3), CGPoint(x: 3, y: 3), CGPoint(x: 3, y: 16), CGPoint(x: 5, y: 16)])
+        case "more":
+            // The dock's All: three dots in a row.
+            for x in stride(from: CGFloat(5), through: 19, by: 7) { fills.addEllipse(in: circle(x, 12, 1.8)) }
+        case "grip":
+            // The editor bar's move grip: two columns of three dots.
+            for x in stride(from: CGFloat(8), through: 16, by: 8) {
+                for y in stride(from: CGFloat(5), through: 19, by: 7) { fills.addEllipse(in: circle(x, y, 1.5)) }
+            }
+        case "trash":
+            line(&strokes, 4, 6, 20, 6)
+            strokes.addLines([CGPoint(x: 9, y: 6), CGPoint(x: 9, y: 3), CGPoint(x: 15, y: 3), CGPoint(x: 15, y: 6)])
+            strokes.addLines([CGPoint(x: 6, y: 6), CGPoint(x: 7, y: 21), CGPoint(x: 17, y: 21), CGPoint(x: 18, y: 6)])
+            line(&strokes, 10, 10, 10.5, 17)
+            line(&strokes, 14, 10, 13.5, 17)
         default:
             break
         }

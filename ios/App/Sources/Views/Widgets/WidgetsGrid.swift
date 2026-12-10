@@ -36,6 +36,19 @@ struct WidgetsGrid: View {
     @State private var noteFor: DashboardConfig.Widget?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    /// Editing has just started or ended (EditTransition): the grid takes no touch until its motion is over, and the
+    /// cards don't jiggle yet.
+    @State private var transitioning = false
+    @State private var transitionToken = 0
+    /// When the cards' jiggle (re)started; nil while they're still.
+    @State private var jiggleStart: Date?
+    /// The new card's reveal (WidgetReveal): its scroll, then its glow.
+    @State private var revealRun = WidgetRevealRun()
+    @State private var glow: Glow?
+
+    /// The reveal's glow on one card: since when, and steady with Reduce Motion.
+    struct Glow: Equatable { let id: String; let start: Date; let reduced: Bool; let serial: Int }
 
     static let gap: CGFloat = 10
     static let space = "widgets-grid"
@@ -70,12 +83,14 @@ struct WidgetsGrid: View {
         return pickers(placed(stack(g), g))
     }
 
-    /// What one drawing of the grid needs: the cells, the cards by id, the cell size and the rows they take.
+    /// What one drawing of the grid needs: the cells, the cards by id, the cell size, the rows they take and each card's
+    /// place in the edit transition's order (by top, then left).
     struct GridLayout {
         let shown: [DashboardLayout.Cell]
         let byId: [String: DashboardConfig.Widget]
         let measure: Measure
         let rows: Int
+        let order: [String: Int]
     }
 
     private func gridLayout() -> GridLayout {
@@ -87,7 +102,10 @@ struct WidgetsGrid: View {
         let bottoms: [Int] = shown.map { (c: DashboardLayout.Cell) -> Int in c.y + c.h }
         var byId: [String: DashboardConfig.Widget] = [:]
         for widget in editor.config.widgets where byId[widget.id] == nil { byId[widget.id] = widget }
-        return GridLayout(shown: shown, byId: byId, measure: Measure(columnWidth: columnWidth, rowHeight: rowHeight), rows: bottoms.max() ?? 0)
+        var order: [String: Int] = [:]
+        for (i, id) in WidgetsEditMotion.order(shown).enumerated() { order[id] = i }
+        return GridLayout(shown: shown, byId: byId, measure: Measure(columnWidth: columnWidth, rowHeight: rowHeight), rows: bottoms.max() ?? 0,
+                          order: order)
     }
 
     /// The cards over the moving card's preview outline.
@@ -96,6 +114,27 @@ struct WidgetsGrid: View {
             Color.clear
             preview(g.measure)
             ForEach(g.shown, id: \.id) { (cell: DashboardLayout.Cell) in cellCard(cell, g) }
+            removalGhost(g.measure)
+        }
+    }
+
+    /// The card just removed, as a fading picture where it was (WidgetRemovalEffect); none with Reduce Motion.
+    @ViewBuilder
+    private func removalGhost(_ measure: Measure) -> some View {
+        if let r = editor.removal, !reduceMotion {
+            let frame = WidgetsGrid.frame(r.cell, columnWidth: measure.columnWidth, rowHeight: measure.rowHeight)
+            WidgetRemovalGhost {
+                WidgetCard(widget: r.widget, state: state, connection: connection, actions: actions, size: frame.size)
+                    .opacity(WidgetsEditMotion.dim)
+                    .disabled(true)
+                    .frame(width: frame.width, height: frame.height)
+                    .background { editChrome(r.widget, lifted: false) }
+            }
+            .id("ghost-\(r.serial)")
+            .zIndex(2)
+            .alignmentGuide(.leading) { _ in -frame.minX }
+            .alignmentGuide(.top) { _ in -frame.minY }
+            .transition(.identity)
         }
     }
 
@@ -108,13 +147,59 @@ struct WidgetsGrid: View {
 
     @ViewBuilder
     private func cellCard(_ cell: DashboardLayout.Cell, _ g: GridLayout) -> some View {
-        if let widget = g.byId[cell.id] { card(widget, cell: cell, measure: g.measure) }
+        if let widget = g.byId[cell.id] { card(widget, cell: cell, measure: g.measure, index: g.order[cell.id] ?? 0, count: g.shown.count) }
+    }
+
+    /// The cards jiggle: editing, motion on, the edit transition over, Home in front and none of the grid's own sheets up
+    /// (Grid.canJiggle: editing, no transition, animations on, the window focused and shown).
+    private var jiggles: Bool {
+        editor.editing && !reduceMotion && !transitioning && scenePhase == .active
+            && sizing == nil && placing == nil && optionsFor == nil && noteFor == nil && actionsFor == nil
+    }
+
+    /// Editing started or ended: the transition's touch block for its length (none with Reduce Motion).
+    private func editingChanged(_ now: Bool) {
+        transitionToken += 1
+        let token = transitionToken
+        guard !reduceMotion else { transitioning = false; return }
+        transitioning = true
+        let ms = WidgetsEditMotion.duration(count: editor.displayed.count, leaving: !now)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(ms) / 1000) { if token == transitionToken { transitioning = false } }
+    }
+
+    /// A card added from the palette: scroll it into view if it's off screen, then glow (revealAddedWidget).
+    private func revealChanged(_ reveal: WidgetsEditor.Reveal?) {
+        revealRun.cancel()
+        glow = nil
+        guard let reveal else { return }
+        // After the layout that placed it.
+        DispatchQueue.main.async {
+            guard editor.reveal == reveal, let cell = editor.displayed.first(where: { $0.id == reveal.id }) else { return }
+            let columns = max(1, editor.grid.columns)
+            let frame = WidgetsGrid.frame(cell, columnWidth: max(1, (width + WidgetsGrid.gap) / CGFloat(columns)),
+                                          rowHeight: 64 * max(1, WidgetsGrid.textScale(typeSize)))
+            let reduced = reduceMotion
+            revealRun.start(frame: frame, edge: edge, reduce: reduced) {
+                guard editor.reveal == reveal else { return }
+                glow = Glow(id: reveal.id, start: Date(), reduced: reduced, serial: reveal.serial)
+                let ms = reduced ? WidgetsEditMotion.reducedGlowMs : WidgetsEditMotion.glowMs
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(ms) / 1000) {
+                    guard glow?.serial == reveal.serial else { return }
+                    glow = nil
+                    editor.revealEnded(reveal.serial)
+                }
+            } cancelled: {
+                if glow?.serial == reveal.serial { glow = nil }
+                editor.revealEnded(reveal.serial)
+            }
+        }
     }
 
     /// The grid's size, coordinate space, measured width, motion and haptics.
     private func placed<V: View>(_ grid: V, _ g: GridLayout) -> some View {
         let height: CGFloat = max(100, (CGFloat(g.rows) * g.measure.rowHeight).rounded())
-        let motion: Animation? = reduceMotion ? nil : .easeOut(duration: 0.15)
+        // Cards gliding to new cells: 210 ms STANDARD (Grid.onLayout).
+        let motion: Animation? = reduceMotion ? nil : WidgetsEditMotion.standard(WidgetsEditMotion.reflowMs)
         return grid
             // minWidth 0: the cards are placed from `width`, so the grid takes the width it's offered, never theirs, or a
             // window that narrows while Volt runs keeps the old width (the iPhone Duo turned upright when open).
@@ -136,6 +221,22 @@ struct WidgetsGrid: View {
             }
             .accessibilityIdentifier("widgets-grid")
             .background(WidgetEdgeScroll.Finder(edge: edge))
+            // EditTransition: no touch reaches a card while editing comes or goes (an old control never sends a quick tap
+            // into a live card).
+            .allowsHitTesting(!transitioning)
+            .onChange(of: editor.editing) { (_: Bool, now: Bool) in editingChanged(now) }
+            .onChange(of: jiggles, initial: true) { (_: Bool, on: Bool) in jiggleStart = on ? Date() : nil }
+            .onChange(of: editor.reveal) { (_: WidgetsEditor.Reveal?, now: WidgetsEditor.Reveal?) in revealChanged(now) }
+            .onChange(of: editor.removal?.serial) { (_: Int?, now: Int?) in
+                guard let now else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(WidgetsEditMotion.removalMs) / 1000 + 0.05) { editor.removalEnded(now) }
+            }
+            .onChange(of: scenePhase) { (_: ScenePhase, now: ScenePhase) in if now != .active { revealRun.cancel() } }
+            .onDisappear {
+                revealRun.cancel()
+                transitionToken += 1
+                transitioning = false
+            }
     }
 
     /// The pickers and menus the cards open, and the lifted card put back when a touch ends unseen.
@@ -225,32 +326,83 @@ struct WidgetsGrid: View {
 
     struct Measure { let columnWidth: CGFloat, rowHeight: CGFloat }
 
+    /// A card's content opacity (Tile.content): dimmed while editing, in full while it's the card being moved or resized.
+    static func contentOpacity(editing: Bool, inGesture: Bool) -> Double { editing && !inGesture ? WidgetsEditMotion.dim : 1 }
+
+    /// The fade a card's content takes to its new opacity, by why it changed (EditTransition, beginGesture,
+    /// finishGesture).
+    static func contentAnimation(_ cause: WidgetsEditor.ContentCause, id: String, index: Int, count: Int) -> Animation {
+        switch cause {
+        case .entering: return WidgetsEditMotion.contentAnimation(index: index, count: count, leaving: false)
+        case .leaving: return WidgetsEditMotion.contentAnimation(index: index, count: count, leaving: true)
+        case .lifted(let lifted) where lifted == id: return WidgetsEditMotion.standard(WidgetsEditMotion.liftContentMs)
+        case .dropped(let dropped) where dropped == id: return WidgetsEditMotion.standard(WidgetsEditMotion.dropContentMs)
+        default: return WidgetsEditMotion.standard(WidgetsEditMotion.reflowMs)
+        }
+    }
+
     @ViewBuilder
-    private func card(_ widget: DashboardConfig.Widget, cell: DashboardLayout.Cell, measure: Measure) -> some View {
+    private func card(_ widget: DashboardConfig.Widget, cell: DashboardLayout.Cell, measure: Measure, index: Int, count: Int) -> some View {
         let frame = WidgetsGrid.frame(cell, columnWidth: measure.columnWidth, rowHeight: measure.rowHeight)
-        let moving = editor.gesture?.id == widget.id && editor.gesture?.resize == false
+        let inGesture = editor.gesture?.id == widget.id
+        let moving = inGesture && editor.gesture?.resize == false
+        let resizing = inGesture && editor.gesture?.resize == true
         let placed = moving ? fingerFrame(frame) : frame
+        let content = WidgetsGrid.contentOpacity(editing: editor.editing, inGesture: inGesture)
+        let delay = WidgetsEditMotion.stagger(count: count, leaving: false) * index
         WidgetCard(widget: widget, state: state, connection: connection, actions: actions, size: frame.size)
-            .opacity(editor.editing ? 0.4 : 1)
+            .opacity(content)
+            .animation(VoltMotion.animation(WidgetsGrid.contentAnimation(editor.contentCause, id: widget.id, index: index, count: count), reduce: reduceMotion), value: content)
             .allowsHitTesting(!editor.editing)
             // Editing disables the card's own controls, for VoiceOver too (Tile: content disabled while editing).
             .disabled(editor.editing)
             .frame(width: frame.width, height: frame.height)
-            .background { if editor.editing { editChrome(widget, lifted: editor.gesture?.id == widget.id) } }
-            .overlay { if editor.editing { editControls(widget, frame: frame, measure: measure) } }
+            .background { if editor.editing { editChrome(widget, lifted: inGesture) } }
+            // The handles pop in card by card on the way into editing and fade on the way out (EditTransition).
+            .overlay {
+                if editor.editing {
+                    editControls(widget, frame: frame, measure: measure)
+                        .transition(WidgetsEditMotion.handleTransition(delayMs: delay, reduce: reduceMotion))
+                }
+            }
             // The resize corner flush with the card's own lower-right corner, as Android's (addFloating: Gravity.BOTTOM |
             // RIGHT), apart from the editor bar, which can run taller than a one-row card.
-            .overlay(alignment: .bottomTrailing) { if editor.editing { cornerHandle(widget, measure: measure) } }
+            .overlay(alignment: .bottomTrailing) {
+                if editor.editing {
+                    cornerHandle(widget, measure: measure)
+                        .transition(WidgetsEditMotion.handleTransition(delayMs: delay, reduce: reduceMotion))
+                }
+            }
+            // The reveal's glow round a card just added (WidgetReveal).
+            .overlay { revealGlow(widget) }
             // A note's own tap target over it and over the editor's controls' touch margins, but not over their drawn
             // squares, which keep their taps (#927 r1 F01).
             .overlayPreferenceValue(WidgetNoteTarget.self) { (value: WidgetNoteTarget.Value) in noteTarget(widget, value) }
-            .scaleEffect(moving ? 1.03 : 1)
-            .shadow(color: .black.opacity(moving ? 0.25 : 0), radius: 12, y: 4)
-            .zIndex(moving ? 1 : 0)
+            // The card being moved or resized (beginGesture): at 94% over its 12 pt elevation, not scaled.
+            .opacity(inGesture ? WidgetsEditMotion.liftedOpacity : 1)
+            .shadow(color: .black.opacity(inGesture ? 0.25 : 0), radius: 12, y: 4)
+            .zIndex(inGesture ? 1 : 0)
+            .modifier(WidgetJiggle(id: widget.id, start: inGesture ? nil : jiggleStart))
             // Placed by alignment, so the card's own frame is where it shows (scrollTo finds it there).
             .alignmentGuide(.leading) { _ in -placed.minX }
             .alignmentGuide(.top) { _ in -placed.minY }
+            // The card being resized follows its new cells over 140 ms; a moved card put down glides from the finger to its
+            // cell over 180 ms (Grid.onLayout, finishGesture).
+            .animation(VoltMotion.animation(WidgetsEditMotion.standard(WidgetsEditMotion.resizeMs), reduce: reduceMotion), value: resizing ? frame : nil)
+            .animation(VoltMotion.animation(WidgetsEditMotion.standard(WidgetsEditMotion.dropMs), reduce: reduceMotion), value: moving)
+            // A card comes and goes with its render, at once (a removed card leaves its ghost: removalGhost).
+            .transition(.identity)
             .id("widget-type-" + widget.type)
+    }
+
+    @ViewBuilder
+    private func revealGlow(_ widget: DashboardConfig.Widget) -> some View {
+        if let glow, glow.id == widget.id {
+            TimelineView(.animation(paused: glow.reduced)) { context in
+                WidgetRevealGlow(strength: glow.reduced ? WidgetsEditMotion.reducedGlow
+                                 : WidgetsEditMotion.glowStrength(elapsedMs: context.date.timeIntervalSince(glow.start) * 1000))
+            }
+        }
     }
 
     /// The card under the finger while it moves (Grid.followFinger).
@@ -302,6 +454,8 @@ struct WidgetsGrid: View {
             .frame(width: frame.width, height: frame.height)
             .alignmentGuide(.leading) { _ in -frame.minX }
             .alignmentGuide(.top) { _ in -frame.minY }
+            // Grid.animatePreview: the outline glides to its new cell over 150 ms.
+            .animation(VoltMotion.animation(WidgetsEditMotion.standard(WidgetsEditMotion.previewMs), reduce: reduceMotion), value: frame)
             .accessibilityHidden(true)
     }
 
@@ -309,7 +463,7 @@ struct WidgetsGrid: View {
         let name = DashboardConfig.displayTitle(widget)
         return ZStack(alignment: .topLeading) {
             WidgetEditBar(editor: editor, widget: widget, width: frame.width, height: frame.height, options: { optionsFor = widget }) {
-                WidgetEditSquareLook(symbol: "line.3.horizontal", ink: VoltPalette.surface)
+                WidgetEditSquareLook(key: "grip", ink: VoltPalette.surface)
                     .highPriorityGesture(moveGesture(widget, frame: frame, measure: measure))
                     .accessibilityElement()
                     .accessibilityLabel(TextCatalog.string("dashboard_move_widget_named", name))
@@ -415,6 +569,8 @@ struct WidgetsGrid: View {
     }
 
     private func press(_ widget: DashboardConfig.Widget) {
+        // A touch on the grid ends a reveal under way (Grid.dispatchTouchEvent: cancelWidgetReveal).
+        revealRun.cancel()
         hold?.cancel()
         hold = nil
         pressed = widget.id
