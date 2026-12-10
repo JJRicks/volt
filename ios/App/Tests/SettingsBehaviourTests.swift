@@ -160,6 +160,12 @@ final class SettingsBehaviourTests: XCTestCase {
         XCTAssertTrue(try text("Views/Home/JustBackView.swift").contains(".voltPressArea(shape: .rounded(JustBackBody.pressRadius)"))
         XCTAssertTrue(try text("Views/Rides/RecordingMomentView.swift").contains(".voltPressArea(shape: .rounded(JustBackBody.pressRadius))"))
         XCTAssertEqual(JustBackBody.pressRadius, 20)
+        // The press look must leave a drag to Home's scroll (#1061 r1): onPressingChanged, not a LongPressGesture value,
+        // which blocked the scroll under XCUITest (UITests/HomeMomentGestureTests).
+        let press = try text("Views/VoltPressArea.swift").components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
+        XCTAssertTrue(press.contains(".onLongPressGesture(") && press.contains("onPressingChanged:"))
+        XCTAssertFalse(press.replacingOccurrences(of: ".onLongPressGesture(", with: "").contains("LongPressGesture("),
+                       "no LongPressGesture value in the card's gestures")
         XCTAssertEqual(VoltPress.rowAlpha, 26.0 / 255, "the cards' ripple is the row's accent at 26/255")
         let search = try text("Views/Search/HubSearchScreen.swift")
         XCTAssertTrue(search.contains(".simultaneousGesture(TapGesture().onEnded { if focused { focused = false } })"))

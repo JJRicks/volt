@@ -3,6 +3,11 @@
 // corners, no shrink). The card keeps its own tap (a SpatialTapGesture or onTapGesture); this adds the press look while
 // the finger is down, and the look goes once the finger moves (a scroll) or lifts. Buttons inside the card (Just back's
 // X and tiles) take their own touches first, so the card shows no press under them, as Android's own children.
+//
+// The press is tracked with onLongPressGesture's onPressingChanged, never a LongPressGesture value in .gesture or
+// .simultaneousGesture: under XCUITest's touches (UITests/HomeMomentGestureTests, #1061 r1) a LongPressGesture on the
+// card, attached either way, kept a vertical drag that started on the card from scrolling Home at all, while
+// onLongPressGesture leaves the drag to Home's scroll.
 
 import SwiftUI
 
@@ -25,15 +30,13 @@ private struct VoltPressAreaLook: ViewModifier {
     let shape: VoltPressShape
     let space: CoordinateSpace
     let tap: (CGPoint) -> Void
-    @GestureState private var pressed = false
+    @State private var pressed = false
 
     func body(content: Content) -> some View {
         content
             .voltPress(pressed, tint: VoltPress.rowTint, shape: shape, scales: false)
-            .gesture(
-                SpatialTapGesture(coordinateSpace: space).onEnded { tap($0.location) }
-                    .simultaneously(with: LongPressGesture(minimumDuration: VoltPressArea.hold, maximumDistance: VoltPressArea.slop)
-                        .updating($pressed) { down, state, _ in state = down })
-            )
+            .gesture(SpatialTapGesture(coordinateSpace: space).onEnded { tap($0.location) })
+            .onLongPressGesture(minimumDuration: VoltPressArea.hold, maximumDistance: VoltPressArea.slop, perform: {},
+                                onPressingChanged: { pressed = $0 })
     }
 }
