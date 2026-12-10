@@ -149,7 +149,7 @@ struct WidgetOptionsSheet: View {
             .frame(minHeight: VoltMetrics.rowMinHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("widget-options-row:" + to.id)
     }
@@ -187,7 +187,7 @@ struct WidgetOptionsSheet: View {
                         .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltDisc)
                     .accessibilityLabel(TextCatalog.string(WidgetOptionsSheet.swatches[i].name))
                     .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
                     .accessibilityIdentifier("widget-options-color:" + String(i))
@@ -222,7 +222,7 @@ struct WidgetOptionsSheet: View {
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.accent))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(TextCatalog.string("dashboard_save_widget_options"))
         .accessibilityIdentifier("widget-options-save")
         .padding(.horizontal, VoltMetrics.pageSide)
@@ -393,7 +393,7 @@ struct WidgetOptionSegments: View {
                 .background { if chosen { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.accent) } }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(TextCatalog.string("ui_selector_choice", title, labels[i]))
         .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
         .accessibilityIdentifier("widget-options-" + tag + ":" + String(i))
@@ -647,7 +647,7 @@ struct WidgetMetricPicker: View {
             .frame(minHeight: VoltMetrics.rowMinHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("metric-choice:" + metric.key)
@@ -732,7 +732,7 @@ struct WidgetReadingsPicker: View {
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.accent))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityLabel(TextCatalog.string("dashboard_save_readings"))
             .accessibilityIdentifier("readings-save")
             .padding(.horizontal, VoltMetrics.pageSide).padding(.top, 12).padding(.bottom, 8)
@@ -772,7 +772,7 @@ struct WidgetReadingsPicker: View {
                 .strokeBorder(selected ? VoltPalette.accent.opacity(0.43) : .clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!available)
         .opacity(available ? 1 : 0.4)
         .accessibilityElement(children: .ignore)
@@ -831,7 +831,7 @@ struct WidgetShortcutsPage: View {
                         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(VoltPalette.surface))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .accessibilityLabel(TextCatalog.string("dashboard_add_quick_shortcut"))
                     .accessibilityIdentifier("add-quick-shortcut")
                 }
@@ -875,7 +875,7 @@ struct WidgetShortcutsPage: View {
                 .frame(minHeight: 48)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityLabel(TextCatalog.string("dashboard_change_shortcut", String(index + 1), name))
             .accessibilityIdentifier("quick-select:" + String(index))
             roundAction("arrow.up", TextCatalog.string("dashboard_move_earlier", name), enabled: index > 0) {
@@ -899,7 +899,7 @@ struct WidgetShortcutsPage: View {
                 .frame(width: 30, height: 30).background(Circle().fill(VoltPalette.surface))
                 .frame(width: 48, height: 48).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltDisc)
         .disabled(!enabled).opacity(enabled ? 1 : 0.3)
         .accessibilityLabel(label)
     }

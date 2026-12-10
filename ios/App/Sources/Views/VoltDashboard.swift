@@ -428,7 +428,7 @@ struct VoltDashboard: View {
             Button { showingDetails = connection != nil } label: {
                 HomeStatusText(state: state).frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .opacity(editing ? 0 : 1)
             .disabled(editing)
             .accessibilityHidden(editing)
@@ -476,7 +476,7 @@ struct VoltDashboard: View {
                         .frame(width: 48, height: 48)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltDisc)
                 .accessibilityLabel(L.settings)
             }
         }
@@ -528,7 +528,7 @@ struct VoltDashboard: View {
             Button(action: openScooters) {
                 name.frame(maxWidth: fill ? .infinity : nil, minHeight: VoltMetrics.buttonMinHeight, alignment: .leading).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityLabel(L.switchScooterDescription(state.title))
         } else {
             name.frame(maxWidth: fill ? .infinity : nil, alignment: .leading)
@@ -556,7 +556,7 @@ struct VoltDashboard: View {
                             .overlay(Capsule().strokeBorder(VoltPalette.outline, lineWidth: 1))
                             .foregroundStyle(VoltPalette.text)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltPill)
                 }
             }
         }
@@ -699,7 +699,7 @@ struct VoltDashboard: View {
                     .frame(minHeight: 48, alignment: .topLeading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityLabel(Text(VoltDashboard.carriedOdometerSpoken(pair.value, cue: style != .NONE)))
             .sheet(isPresented: $showingCarry) { OdometerCarrySheet() }
         } else {

@@ -131,7 +131,7 @@ private struct SubjectRowLook: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityElement(children: .ignore)
             // While a check is due, the name says so, as the dot does (CleanSubjects.refresh: HubText.dueDescription).
             .accessibilityLabel(SubjectRow.spokenName(title, due: id == HubPages.service && model.serviceDue()))

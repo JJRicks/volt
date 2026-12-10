@@ -62,7 +62,7 @@ string.
 | `frames` | Table, one row per committed frame (about 1 Hz): `frame`, `wall_ms`, `monotonic_ms`, `sensor_rows` (the frame's row count as recorded, identifiers included) |
 | `readings.columns` | `sensor_updated_monotonic_ms`, `numeric`, `text`, `unit`, `source_command`, `first_frame`, `last_frame` |
 | `readings.keys` | One array per sensor key (`speed_kmh`, `voltage_v`, `current_a`, `power_w`, `battery_percent`, ...), in first-seen order |
-| `events` | Table of every row outside a frame, in journal order: `after_frame` (index of the last frame before it, `-1` before the first), `event`, then the journal's columns from `wall_ms` to `details` |
+| `events` | Table of every row outside a frame, in journal order: `after_frame` (index of the last frame before it, `-1` before the first), `event`, then the journal's columns from `wall_ms` to `details`. Since Volt 2.0.9 this includes the `FAST` rows, the faster readings that follow a frame ([journal format](recording-reference.md#ride-exports-and-journal-format)); `formatVersion` stays 1 |
 | `directions` | Table: `monotonic_ms`, `current_direction` for START and each DIRECTION row |
 | `uncommittedRows` | Frame rows left out because their frame never committed (a torn write) |
 | `unreadableRows` | Rows left out because they are not a schema-1 journal row |

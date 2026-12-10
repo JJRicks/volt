@@ -86,6 +86,8 @@ final class FastPowerReads {
     private boolean show = true;
     private long periodMs = PERIOD_MS;
     private double sampleW = Double.NaN;
+    /** The shown sample's volts, signed amps and ask time (FastRecording records the pair, never the power). */
+    private double sampleV = Double.NaN, sampleA = Double.NaN; private long sampleAskMs = -1;
     private long sampleMs = -1;
     /** The latest push (volts, signed amps) and when it landed, or -1. */
     private double pushV = Double.NaN, pushA = Double.NaN;
@@ -107,6 +109,8 @@ final class FastPowerReads {
         sampleW = Double.NaN; sampleMs = -1; clearHeld();
     }
     boolean supported() { return supported; }
+    /** Showing (sampleW() offered) rather than checking. */
+    boolean showing() { return show; }
     /** Showing (PERIOD_MS, sampleW() offered) or checking (FastVerify.VERIFY_PERIOD_MS, nothing shown). */
     void showing(boolean show) { this.show = show; periodMs = show ? PERIOD_MS : Math.max(PERIOD_MS, FastVerify.VERIFY_PERIOD_MS); }
 
@@ -238,7 +242,7 @@ final class FastPowerReads {
         }
         // Asked before the latest push landed, it is no newer than that push: never shown over it (review of 90cc5cc, F06).
         if (pushMs > askMs) return null;
-        sampleW = s.watts; sampleMs = nowMs;
+        sampleW = s.watts; sampleMs = nowMs; sampleV = s.volts; sampleA = s.amps; sampleAskMs = askMs;
         return s;
     }
 
@@ -269,6 +273,11 @@ final class FastPowerReads {
     /** The latest power accepted for showing (W; regen negative), or null: none, stopped, or nothing on this link. */
     Double sampleW() { return show && stop == FastSpeedReads.Stop.NONE && sampleMs >= 0 ? sampleW : null; }
     long sampleMs() { return show && stop == FastSpeedReads.Stop.NONE ? sampleMs : -1; }
+    /** The shown sample's volts and signed amps (Telemetry's current_a convention for this payload and sign state) and when
+     *  it was asked; meaningful only while sampleMs() is not -1. */
+    double sampleVolts() { return sampleV; }
+    double sampleAmps() { return sampleA; }
+    long sampleAskedMs() { return sampleAskMs; }
     FastSpeedReads.Stop stop() { return stop; }
     long reads() { return reads; }
     long answers() { return answers; }

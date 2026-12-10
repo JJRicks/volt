@@ -195,7 +195,7 @@ struct RecordingMomentBody: View {
             .background(Capsule().fill(VoltPalette.raised))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltPill)
         .accessibilityLabel(words)
         .accessibilityIdentifier("home-recording-riding")
     }

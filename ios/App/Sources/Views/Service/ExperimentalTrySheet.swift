@@ -234,7 +234,7 @@ private struct ExperimentalTrySheetContent: View {
                     .frame(minHeight: 56)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityLabel(option.label)
                 // The current value's "Now" is said too, after its selected state (#887 r1 F04).
                 .accessibilityValue([option.selected ? ControlsText.selected : ControlsText.notSelected,

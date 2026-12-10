@@ -346,7 +346,7 @@ struct DataSectionTabs: View {
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(chosen ? VoltPalette.accent : .clear))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityAddTraits(chosen ? [.isSelected, .isButton] : .isButton)
         .accessibilityIdentifier("live-stats-section-" + id)
     }

@@ -116,6 +116,7 @@ javac --release 8 -encoding UTF-8 \
     "$SCRIPT_DIR/EuModelsNoteValidation.java" \
     "$SCRIPT_DIR/RidingVolumeKeysValidation.java" \
     "$SCRIPT_DIR/SecurityHoldValidation.java" \
+    "$SCRIPT_DIR/FastRideRecordingValidation.java" \
     "$SCRIPT_DIR/ChargingPillValidation.java" \
     "$SCRIPT_DIR/ChargeEstimatingFirstValidation.java" \
     "$SCRIPT_DIR/ChargeTimeSteadyValidation.java" \

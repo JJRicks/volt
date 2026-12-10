@@ -470,7 +470,7 @@ struct SettingTile: View {
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(l.on && !highlight ? VoltPalette.accent.opacity(0.4) : .clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         // A refused tile is drawn whole, its words muted (above): QuickAccessGrid's tiles never take the 65% that its
         // circles and squares take (#1018 review).
         .accessibilityElement(children: .ignore)
@@ -644,7 +644,7 @@ struct ShortcutsWidget: View {
             .overlay { if on == true { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(VoltPalette.accent.opacity(100 / 255), lineWidth: 1) } }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .opacity(stale || refused != nil ? 0.65 : 1)
         .accessibilityLabel(entry.label + (stale ? TextCatalog.string("dashboard_model_tile_desc_last_seen") : ""))
         .accessibilityValue(refused ?? on.map { $0 ? L.on : L.off } ?? "")

@@ -70,6 +70,9 @@ private struct ControlsList: View {
                 ControlsCard(card: card, connection: connection)
             }
         }
+        // Motion.reveal for the EU note (MainActivity: Motion.reveal(glide, euBanner, ...)): as it comes or goes, what sits
+        // below glides to its place over CHANGE_MS on STANDARD; at once with Reduce Motion.
+        .voltAnimation(EuModelsBanner.glide, value: model.euModelsNoteShows(connection))
     }
 }
 
@@ -141,40 +144,63 @@ struct LimitedModelNotice: View {
 struct EuModelsNotice: View {
     @ObservedObject var connection: ScooterConnection
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if model.euModelsNoteShows(connection) {
             EuModelsBanner(dismiss: { model.dismissEuModelsNote() })
+                .transition(EuModelsBanner.reveal(reduce: reduceMotion))
         }
     }
 }
 
-/// "Limited features on EU models" with the lock icon and its 48 pt × (MainActivity's euBanner: the limited banner's tint,
-/// outline, 16 dp corners and 52 dp height).
+/// "Limited features on EU models" with the lock icon and its 48 pt × (MainActivity's euBanner: Volt's line icons, the
+/// lock 18 pt and the × 16; the accent at 36/255 with a 100/255 outline in Dark, 22/255 and 80/255 in Light; 16 dp corners
+/// and 52 dp height).
 struct EuModelsBanner: View {
     let dismiss: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    /// The fill's and the 1 pt outline's accent alpha (Ui.withAlpha's 0-255).
+    static func tint(dark: Bool) -> (fill: Double, outline: Double) {
+        dark ? (36.0 / 255, 100.0 / 255) : (22.0 / 255, 80.0 / 255)
+    }
+
+    /// Motion.CHANGE_MS on STANDARD: the glide, and the fade in.
+    static let glide = Animation.timingCurve(0.2, 0, 0, 1, duration: Double(MotionTiming.CHANGE_MS) / 1000)
+    /// Motion.EXIT_MS on STANDARD: the fade out.
+    static let fadeOut = Animation.timingCurve(0.2, 0, 0, 1, duration: Double(MotionTiming.EXIT_MS) / 1000)
+
+    /// Motion.reveal's fade: in over CHANGE_MS, out over EXIT_MS; at once with Reduce Motion.
+    static func reveal(reduce: Bool) -> AnyTransition {
+        if reduce { return .identity }
+        return .asymmetric(insertion: AnyTransition.opacity.animation(VoltMotion.animation(glide, reduce: reduce)),
+                           removal: AnyTransition.opacity.animation(VoltMotion.animation(fadeOut, reduce: reduce)))
+    }
 
     var body: some View {
+        let tint = EuModelsBanner.tint(dark: scheme == .dark)
         HStack(spacing: 10) {
-            Image(systemName: "lock").voltSymbol(16).foregroundStyle(VoltPalette.text).accessibilityHidden(true)
+            VoltLineIcon(key: "lock", size: 18).foregroundStyle(VoltPalette.text).frame(width: 18, height: 18).accessibilityHidden(true)
             Text(TextCatalog.string("main_controls_eu_models"))
                 .font(VoltType.caption.font)
                 .foregroundStyle(VoltPalette.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: dismiss) {
-                Image(systemName: "xmark").voltSymbol(14).foregroundStyle(VoltPalette.text)
+                VoltLineIcon(key: "close", size: 16).foregroundStyle(VoltPalette.text)
+                    .frame(width: 16, height: 16)
                     .frame(width: 48, height: 48)
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltDisc)
             .accessibilityLabel(TextCatalog.string("main_controls_eu_models_dismiss"))
             .accessibilityIdentifier(EuModelsNote.TAG_DISMISS)
         }
         .padding(.leading, 14).padding(.trailing, 2).padding(.vertical, 2)
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.accent.opacity(0.10)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.accent.opacity(0.35), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(VoltPalette.accent.opacity(tint.fill)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(VoltPalette.accent.opacity(tint.outline), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scooter_eu_models")
     }
@@ -211,7 +237,7 @@ struct LimitedModelBanner: View {
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(Capsule().fill(VoltPalette.accent.opacity(0.14)))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltPill)
                 .accessibilityLabel(IdentifyModel.pillDescription)
                 .accessibilityIdentifier("scooter-identify-model")
             }
@@ -407,7 +433,7 @@ private struct TopSpeedCard: View {
             .overlay(RoundedRectangle(cornerRadius: VoltMetrics.speedChoiceRadius, style: .continuous)
                 .strokeBorder(on ? plain.opacity(0.6) : plain.opacity(0.25), lineWidth: on ? 2 : 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!available && !on)
         .opacity(available || !vivid ? 1 : 0.6)
         .accessibilityLabel(UnitWords.speedSet(DisplayUnits.topSpeedSpoken(option.value, units: units)))

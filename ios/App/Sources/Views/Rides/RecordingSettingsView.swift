@@ -108,6 +108,8 @@ private struct RecordingDependentSwitch: View {
         .padding(.horizontal, VoltMetrics.groupCardPaddingHorizontal)
         .padding(.vertical, VoltMetrics.rowPaddingVertical)
         .frame(minHeight: VoltMetrics.rowMinHeight)
+        // Ui.toggleRow: a tap anywhere on the row flips the switch while it counts (D3).
+        .switchRowTap($isOn, enabled: enabled)
     }
 
     private var label: some View {

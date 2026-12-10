@@ -14,6 +14,9 @@ enum RidingColors {
     static let dim = dynamic(0x7A7C76, 0x878982)
     static let orange = dynamic(0xA8650F, 0xE8A23A)
     static let danger = dynamic(0xC21F2E, 0xFF6B6E)
+    /// RidingScreen.cardColor(): the cards, chips, status pill, ring track and chart are surface in Dark and raised in
+    /// Light (#ECECE8), so they stand off Light's pale background.
+    static let card = dynamic(0xECECE8, 0x1F201E)
     /// Halo's ring colour: the accent for a reading with no band or direction to show, else the tone's colour.
     static func ringColor(_ t: RidingShown.Tone) -> Color { t == .text ? VoltPalette.accent : tone(t) }
     static func tone(_ t: RidingShown.Tone) -> Color {
@@ -105,11 +108,14 @@ struct RidingView: View {
                            onScreen: scenePhase != .background) { [model] why, title in model.learningTap(why, title: title) }
     }
 
+    /// Motion.alertIn / alertOut for the alert banner (RidingAlertFade).
+    private var alertArrives: AnyTransition { RidingAlertFade.transition(reduce: RidingModel.reduceMotionOverride ?? reduceMotion) }
+
     /// RidingAlert.inline: over the top bar only with the scooter connected, no warning chip, and room for the short title
     /// and the button between back and the bar's end.
-    private var alertInline: Bool {
+    private func alertInline(_ cap: CGFloat) -> Bool {
         guard let look = s.alert, s.warning == nil else { return false }
-        let font = RidingType.uiFont(.semibold, RidingMetrics.labelSize, typeSize)
+        let font = RidingType.uiFont(.semibold, RidingMetrics.labelSize, typeSize, cap: cap)
         let room = barWidth - RidingMetrics.touch - RidingAlertMetrics.backGap
         return RidingAlert.inline(connected: s.ready, room: Int(room), needed: Int(ceil(RidingAlertMetrics.needed(look, font: font))))
     }
@@ -136,28 +142,30 @@ struct RidingView: View {
 
     private func screen(side: Bool, short: Bool, window: CGSize) -> some View {
         let learningSheet = Binding(get: { model.learningSheet }, set: { model.learningSheet = $0 })
+        // RidingScreen.labelCap: labels grow with the text size up to 1.4x, 1.15x in a short side-by-side window.
+        let labelCap = RidingType.cap(side: side, window: window)
         return ZStack {
             VoltPalette.background.ignoresSafeArea()
             VStack(spacing: 0) {
                 if s.simulating { RidingSimulationBanner() }
-                RidingTopBar(model: model, leave: leave, openEditor: { if model.openPicker() { editorOpen = true } }, alertOver: alertInline,
+                RidingTopBar(model: model, leave: leave, openEditor: { if model.openPicker() { editorOpen = true } }, alertOver: alertInline(labelCap),
                              narrow: RidingWindow.narrow(window))
                     .overlay(alignment: .leading) {
                         // Over the top bar between back and the end: the status pill, tune and moon under it.
-                        if alertInline, let look = s.alert {
+                        if alertInline(labelCap), let look = s.alert {
                             RidingAlertBannerView(look: look, close: { model.closeAlert() })
                                 .padding(.leading, RidingMetrics.touch + RidingAlertMetrics.backGap)
-                                .transition(.opacity)
+                                .transition(alertArrives)
                         }
                     }
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { barWidth = $0 }
                     .padding(.bottom, side ? 10 : 14)
-                if !alertInline, let look = s.alert {
+                if !alertInline(labelCap), let look = s.alert {
                     // Its own row under the top bar, covering nothing.
                     RidingAlertBannerView(look: look, close: { model.closeAlert() })
                         .padding(.top, -(side ? 10 : 14) + RidingAlertMetrics.rowGap)
                         .padding(.bottom, side ? 10 : 14)
-                        .transition(.opacity)
+                        .transition(alertArrives)
                 }
                 RidingBody(model: model, side: side, short: short)
                 if s.sliderShown { RidingBrightnessSlider(model: model) }
@@ -169,6 +177,7 @@ struct RidingView: View {
         }
         .environment(\.ridingLearning, learningHook)
         .environment(\.ridingWindow, window)
+        .environment(\.ridingLabelCap, labelCap)
         .sheet(item: learningSheet) { RidingRangeLearningSheet(sheet: $0) }
     }
 }
@@ -260,7 +269,7 @@ struct RidingDisc: View {
                 .frame(width: RidingMetrics.touch, height: RidingMetrics.touch)
                 .background(Circle().fill(fill))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltDisc)
         .accessibilityLabel(spoken)
     }
 }
@@ -342,7 +351,7 @@ struct RidingStatusPill: View {
         }
         .padding(.horizontal, 18)
         .frame(maxWidth: .infinity, minHeight: RidingMetrics.touch, maxHeight: RidingMetrics.touch)
-        .background(Capsule().fill(recordingLook ? VoltPalette.accent : VoltPalette.surface))
+        .background(Capsule().fill(recordingLook ? VoltPalette.accent : RidingColors.card))
         .overlay(Capsule().stroke(snapshot.pillLook == .RECORDING_PROBLEM ? RidingColors.orange : .clear, lineWidth: 2))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(snapshot.statusSpoken)
@@ -396,6 +405,7 @@ struct RidingLadder: View {
     /// Range at this pace still learning (RangeLearning): the "?" at the name's upper right.
     var learning: RangeLearning.Why = .NONE
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.ridingLabelCap) private var labelCap
     @Environment(\.ridingNameGroupIcons) private var groupIcons
     @Environment(\.ridingLearning) private var learningHook
     /// This member's own ladder choice (RidingNameGroup's fit: the first rung that fits, -1 for none) and the names it
@@ -405,7 +415,7 @@ struct RidingLadder: View {
     @State private var measured = RidingLadderMeasure(rungs: [], fit: RidingNameGroup.UNMEASURED)
     private var fit: Int { measured.rungs == rungs ? measured.fit : RidingNameGroup.UNMEASURED }
     private var sizes: [CGFloat] {
-        let top = RidingType.size(size, typeSize)
+        let top = RidingType.size(size, typeSize, cap: labelCap)
         guard autoSize, top > 12 else { return [top] }
         return Array(stride(from: top, through: 12, by: -1))
     }
@@ -435,7 +445,7 @@ struct RidingLadder: View {
     /// The name gives up room at its end for the "?" (LearningCue.room: the circle and 6 pt either side); the circle's
     /// centre sits a little below the top of the name's capitals, so it rides at the name's upper right.
     private func withCue(_ hook: RidingLearningHook) -> some View {
-        let top = RidingType.size(size, typeSize)
+        let top = RidingType.size(size, typeSize, cap: labelCap)
         let font = UIFont(name: weight.rawValue, size: top) ?? .systemFont(ofSize: top)
         let radius = top / 2
         let ringing = RangeLearning.rings(learning, seen: hook.seen, stopped: hook.stopped, motion: hook.motion, onScreen: hook.onScreen)
@@ -465,7 +475,7 @@ struct RidingLadder: View {
     /// the frame; what shows over it is the group's choice, so a word and an icon never sit side by side. Only the rung
     /// ViewThatFits picks appears (its preferences don't pass up, its onAppear runs), so that's how the fit is read.
     private func grouped(_ member: Int, icons: Bool) -> some View {
-        let top = RidingType.size(size, typeSize)
+        let top = RidingType.size(size, typeSize, cap: labelCap)
         let offered = RidingNameGroup.offered(icon, cueRungs: cue ? RidingPowerCue.NONE : 0, fit: fit)
         let shown = RidingNameGroup.shown(fit, rungs: rungs.count, icon: offered != nil, icons: icons)
         return ViewThatFits(in: .horizontal) {
@@ -557,19 +567,102 @@ struct RidingBrightnessSlider: View {
     var body: some View {
         HStack(spacing: 10) {
             RidingDisc(glyph: .sign(plus: false), spoken: TextCatalog.string("riding_brightness_dimmer"), action: { model.brightnessStep(-1) })
-            GeometryReader { g in
-                let share = CGFloat(max(0, model.snapshot.notch)) / CGFloat(BrightnessCurve.NOTCHES)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(VoltPalette.track)
-                    Capsule().fill(VoltPalette.muted).frame(width: max(8, g.size.width * share))
-                }
-                .frame(height: 8)
-                .frame(maxHeight: .infinity)
-            }
-            .accessibilityHidden(true)
+            RidingBrightnessTrack(model: model)
             RidingDisc(glyph: .sign(plus: true), spoken: TextCatalog.string("riding_brightness_brighter"), action: { model.brightnessStep(1) })
         }
         .frame(height: RidingMetrics.touch)
         .padding(.top, 8)
+    }
+}
+
+/// The notched level between − and + (RidingDisplay.Track): a tick per notch (11 pt every fifth, else 7, 2 pt wide, in
+/// the muted colour) over an 8 pt rail in the card colour, the rail filled in the accent up to the current notch, and an
+/// 11 pt thumb in the text colour with a 6 pt accent dot. A tap or a drag picks the notch under the finger, ticking at
+/// each new one. Hidden from VoiceOver, as Android's (IMPORTANT_FOR_ACCESSIBILITY_NO): − and + are its accessible way.
+struct RidingBrightnessTrack: View {
+    @ObservedObject var model: RidingModel
+    /// The notch this touch last picked; -1 between touches (Track.dragged). Gesture state, so a touch the system cancels
+    /// (a call) lets it go too, never only a touch that ends (#1056 r1 F05).
+    @GestureState private var dragged = -1
+
+    var body: some View {
+        GeometryReader { g in
+            let notch = model.snapshot.notch
+            Canvas { ctx, size in RidingBrightnessTrack.draw(&ctx, size: size, notch: notch) }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .updating($dragged) { value, dragged, _ in
+                        let picked = RidingBrightnessTrack.notch(at: value.location.x, width: g.size.width)
+                        if RidingBrightnessTrack.picks(picked, dragged: dragged, shown: model.snapshot.notch) { model.brightnessTouch(picked) }
+                        dragged = picked
+                    })
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// Whether a touch at `picked` chooses it: a notch new to this touch, or one − or + moved the level off since the touch
+    /// last picked it (#1056 r1 F05). The model then ticks only for a notch other than the one shown.
+    static func picks(_ picked: Int, dragged: Int, shown: Int) -> Bool { picked != dragged || picked != shown }
+
+    /// The rail's ends, 14 pt in from each side.
+    static let inset: CGFloat = 14
+    static let half: CGFloat = 4
+
+    /// Notch n's x in a track this wide (Track.x).
+    static func x(_ notch: Int, width: CGFloat) -> CGFloat {
+        let left = inset, right = width - inset
+        return left + (right - left) * CGFloat(notch) / CGFloat(BrightnessCurve.NOTCHES)
+    }
+
+    /// The notch under a finger at `x` (Track.onTouchEvent): the nearest, held to the ends, Java's Math.round. The share is
+    /// held first, so a finger far past either end never overflows the conversion.
+    static func notch(at x: CGFloat, width: CGFloat) -> Int {
+        let left = inset, right = width - inset
+        let t = Float((x - left) / Swift.max(1, right - left))
+        guard t.isFinite else { return 0 }
+        let held = Swift.max(-1, Swift.min(2, t)) * Float(BrightnessCurve.NOTCHES)
+        let n = Int((held + 0.5).rounded(.down))
+        return Swift.max(0, Swift.min(BrightnessCurve.NOTCHES, n))
+    }
+
+    /// Track.onDraw: rail, ticks, then (with a notch shown) the fill and the thumb.
+    static func draw(_ ctx: inout GraphicsContext, size: CGSize, notch: Int) {
+        let cy = size.height / 2
+        let left = inset, right = size.width - inset
+        guard right > left else { return }
+        let rail = CGRect(x: left - half, y: cy - half, width: right - left + 2 * half, height: 2 * half)
+        ctx.fill(Path(roundedRect: rail, cornerRadius: half), with: .color(RidingColors.card))
+        var ticks = Path()
+        for n in 0...BrightnessCurve.NOTCHES {
+            let tx = x(n, width: size.width), tall: CGFloat = n % 5 == 0 ? 11 : 7
+            ticks.move(to: CGPoint(x: tx, y: cy - tall - half))
+            ticks.addLine(to: CGPoint(x: tx, y: cy - half - 2))
+        }
+        ctx.stroke(ticks, with: .color(VoltPalette.muted), style: StrokeStyle(lineWidth: 2, lineCap: .butt))
+        guard notch >= 0 else { return }
+        let at = x(notch, width: size.width)
+        let fill = CGRect(x: left - half, y: cy - half, width: at - left + 2 * half, height: 2 * half)
+        ctx.fill(Path(roundedRect: fill, cornerRadius: half), with: .color(VoltPalette.accent))
+        ctx.fill(Path(ellipseIn: CGRect(x: at - 11, y: cy - 11, width: 22, height: 22)), with: .color(VoltPalette.text))
+        ctx.fill(Path(ellipseIn: CGRect(x: at - 6, y: cy - 6, width: 12, height: 12)), with: .color(VoltPalette.accent))
+    }
+}
+
+/// Motion.alertIn and alertOut for riding mode's alert banner: an alert that appears is in its place and takes taps from
+/// its first frame, and only its opacity rises, over ALERT_MS (150 ms) on STANDARD; it never waits. A newer alert swapped
+/// in is simply there (the same banner, new words), and the alert leaves at once. With Reduce Motion it appears at once.
+enum RidingAlertFade {
+    /// Motion.ALERT_MS.
+    static let ms: Int64 = 150
+    /// Motion.STANDARD over ALERT_MS.
+    static let curve = Animation.timingCurve(0.2, 0, 0, 1, duration: Double(ms) / 1000)
+
+    /// The arrival's animation: none with Reduce Motion.
+    static func animation(reduce: Bool) -> Animation? { VoltMotion.animation(curve, reduce: reduce) }
+
+    /// The banner's transition: fading up as it arrives (its layout at once), gone at once as it leaves.
+    static func transition(reduce: Bool) -> AnyTransition {
+        if reduce { return .identity }
+        return .asymmetric(insertion: AnyTransition.opacity.animation(VoltMotion.animation(curve, reduce: reduce)), removal: .identity)
     }
 }

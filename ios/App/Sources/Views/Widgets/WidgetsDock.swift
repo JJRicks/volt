@@ -100,12 +100,12 @@ struct WidgetsDockFace: View {
                         Button { sheet.openItem(subject.route, router: router) } label: {
                             item(icon: HubPages.icon(id), name: WidgetsDockRule.shortName(id))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.voltRow)
                         .accessibilityLabel(HubPages.title(id) ?? id)
                     }
                 }
                 Button { sheet.openAll() } label: { item(icon: "more", name: TextCatalog.string("hub_all")) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .accessibilityLabel(TextCatalog.string("hub_dock_all"))
             }
         }
@@ -194,7 +194,7 @@ private struct AllPageRow: ViewModifier {
     let page: String, title: String
     func body(content: Content) -> some View {
         content
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
             .accessibilityAddTraits(.isButton)
@@ -218,7 +218,7 @@ struct WidgetsRideButton: View {
             .background(Capsule().fill(VoltPalette.accent))
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltPill(onAccent: true))
         .accessibilityIdentifier("widgets-ride")
     }
 }

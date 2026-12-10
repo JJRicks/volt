@@ -196,6 +196,6 @@ struct MadeKeySecondaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
             .foregroundStyle(enabled ? VoltPalette.text : VoltPalette.ok)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: VoltPress.secondaryTint)
     }
 }

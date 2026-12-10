@@ -152,7 +152,7 @@ struct SetupHeader: View {
                     .background(Circle().fill(VoltPalette.surface))
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltDisc)
             .accessibilityLabel(SetupText.back)
             .accessibilityIdentifier("setup-back")
             SetupProgress(current: n)
@@ -184,7 +184,7 @@ struct SetupHeader: View {
                     .frame(minHeight: SetupLayout.linkMinHeight)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityLabel(rerun ? SetupText.cancelAdding : SetupText.skipDescription)
             .accessibilityIdentifier("setup-skip")
         case .counter(let k):
@@ -291,7 +291,7 @@ struct SetupLink: View {
                 .frame(maxWidth: .infinity, minHeight: SetupLayout.linkMinHeight)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
     }
 }
 
@@ -309,7 +309,7 @@ struct SetupPrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? Color.white : VoltPalette.muted)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
                 .fill(enabled ? VoltPalette.accent : VoltPalette.raised))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: VoltPress.primaryTint)
     }
 }
 
@@ -335,7 +335,7 @@ struct SetupSecondaryButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? VoltPalette.text : VoltPalette.muted)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
             .overlay(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: VoltPress.secondaryTint)
     }
 }
 

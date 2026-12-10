@@ -314,6 +314,8 @@ final class FastVerify {
         /** Whether this reading shows faster values on this link: VERIFIED and not stopped on this link. */
         boolean speedShown() { return record.speed.verified() && !speedStopped; }
         boolean powerShown() { return record.power.verified() && !powerStopped; }
+        /** Whether this reading stopped on this link (a watch strike, or a disagreement while verifying): a recording closes it. */
+        boolean stopped(boolean isSpeed) { return isSpeed ? speedStopped : powerStopped; }
 
         /**
          * An unwrapped 0x71 answer (FastSpeedReads.checkKmh()), asked at askedMs and landed at atMs: held until the next

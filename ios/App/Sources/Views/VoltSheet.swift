@@ -46,7 +46,7 @@ struct VoltSheetHeader: View {
                         .frame(width: 48, height: 48)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltDisc)
                 .accessibilityLabel(L.close)
                 .accessibilityIdentifier("sheet-close")
             }
@@ -198,7 +198,7 @@ struct VoltDialogButtons: View {
                 .padding(.horizontal, 10)
                 .frame(maxWidth: full ? .infinity : nil, minHeight: 48).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .foregroundStyle(color)
         .accessibilityIdentifier(b.id)
     }

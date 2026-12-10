@@ -374,7 +374,7 @@ struct RideChartChips: View {
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(fill))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(edge, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltChip(radius: 12))
                 .accessibilityLabel(s.key == "wh_per_distance" ? L.chartSeriesOnlyAt(label, miles: miles, available: data)
                                     : L.chartSeries(label, available: data))
                 .accessibilityAddTraits(on ? .isSelected : [])

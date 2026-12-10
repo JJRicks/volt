@@ -166,7 +166,7 @@ struct WidgetCard: View {
                         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
                         .foregroundStyle(VoltPalette.text)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .frame(maxWidth: 140)
                     .accessibilityLabel(TextCatalog.string("main_action_disconnect_description"))
                     .accessibilityIdentifier("widget-lockbar-disconnect")
@@ -196,7 +196,7 @@ struct WidgetCard: View {
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VoltPalette.outline, lineWidth: 1))
                             .foregroundStyle(VoltPalette.text)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .accessibilityLabel(TextCatalog.string("main_action_disconnect_description"))
                     .accessibilityIdentifier("widget-lock-disconnect")
                 }

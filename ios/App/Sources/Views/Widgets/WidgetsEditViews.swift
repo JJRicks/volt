@@ -35,7 +35,7 @@ struct WidgetsRenamePencil: View {
                 .frame(width: 24, height: 24).background(Circle().fill(WidgetsRenamePencil.disc))
                 .frame(width: 48, height: 48).contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltDisc)
         .accessibilityLabel(TextCatalog.string("dashboard_rename_scooter"))
         .accessibilityIdentifier("widgets-rename")
     }
@@ -64,7 +64,7 @@ struct WidgetsHeaderActions: View {
                         .foregroundStyle(.white).padding(.horizontal, 18).frame(minHeight: 44)
                         .background(Capsule().fill(VoltPalette.accent))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltPill(onAccent: true))
                 .accessibilityLabel(TextCatalog.string("dashboard_finish_editing"))
                 .accessibilityIdentifier("widgets-done")
             } else {
@@ -74,7 +74,7 @@ struct WidgetsHeaderActions: View {
                         .frame(width: 44, height: 44).background(Circle().fill(VoltPalette.surface))
                         .frame(width: 48, height: 48).contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltDisc)
                 .accessibilityLabel(TextCatalog.string("dashboard_edit_dashboard"))
                 .accessibilityIdentifier("widgets-edit")
             }
@@ -135,7 +135,7 @@ struct WidgetsEditTools: View {
     }
 
     private func tool(_ symbol: String, _ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { toolLook(symbol, title) }.buttonStyle(.plain)
+        Button(action: action) { toolLook(symbol, title) }.buttonStyle(.voltRow)
     }
 
     private func toolLook(_ symbol: String, _ title: String) -> some View {
@@ -475,7 +475,7 @@ struct WidgetsPaletteSheet: View {
                     } label: {
                         row(type, present: present)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .disabled(present || editor.full)
                     .accessibilityLabel(type == "capacity" ? TextCatalog.string("dashboard_add_type_experimental", DashboardConfig.typeName(type))
                                         : TextCatalog.string("dashboard_add_type", DashboardConfig.typeName(type)))
@@ -975,7 +975,7 @@ struct DashboardColumnChoices: View {
                     .fill(choice == selected ? VoltPalette.accent : VoltPalette.raised))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .opacity(available ? 1 : 0.4)
         .accessibilityLabel(WidgetsLayoutSheet.columnsLabel(choice, available))
         .accessibilityAddTraits(choice == selected ? .isSelected : [])

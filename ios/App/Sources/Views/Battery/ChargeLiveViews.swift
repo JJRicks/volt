@@ -73,7 +73,7 @@ private struct ChargeLiveRowContent: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(sub.map { L.labelValueDetail(L.chargeLiveRow, value, $0) } ?? L.labelValue(L.chargeLiveRow, value))
             .accessibilityAddTraits(.isButton)
