@@ -227,7 +227,7 @@
     <!-- src:b7c58b8a8126af92bd015ace65b9710eba0e86cc -->
     <string name="ios_permission_location">Aplikacja Volt rejestruje ślad przejazdu za pomocą GPS w telefonie, tylko podczas nagrywania przejazdu.</string>
     <!-- src:7650b7a9d1d40a4f8af647403844e32a6fb3d60c -->
-    <string name="ios_permission_motion">Aplikacja Volt rejestruje wysokość n.p.m. za pomocą barometru w telefonie, tylko podczas nagrywania przejazdu.</string>
+    <string name="ios_permission_motion">Aplikacja Volt rejestruje wysokość za pomocą barometru w telefonie, tylko podczas nagrywania przejazdu.</string>
     <!-- src:919d791e275deccb4f13efd8a71c8f2bbf4449fd -->
     <string name="ios_setup_qr_not_key">Ten kod QR nie zawiera klucza właściciela.</string>
     <!-- src:de480d37b03c89359834c9a4a81b2ea9d069b8bf -->
