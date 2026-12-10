@@ -22,6 +22,9 @@ final class SubPageAway {
     var now: () -> Int64 = { Int64(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1_000_000) }
     /// Whether Volt presents anything over its window now (OwnDialogs.showing).
     var presenting: @MainActor () -> Bool = { SubPageAway.windowPresents() }
+    /// Hands the link to iOS (another app comes in front). The app's tests replace it (TestRunGuard): a test that really
+    /// opened Settings left Volt in the background for the rest of the run.
+    var open: @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
     /// When Volt left over a sub-page it may close (nil: it didn't, or the return already read it).
     private(set) var awayAt: Int64?
     /// When a page last sent the owner to another app (-1: none since the last leave).
@@ -33,7 +36,7 @@ final class SubPageAway {
     /// A page opens another app (Settings, a link): leaving just after keeps its page for the return.
     func opened(_ url: URL) {
         launchedAt = now()
-        UIApplication.shared.open(url)
+        open(url)
     }
 
     /// The scene's phase changed: leaving the screen may start the clock; coming back closes expired sub-pages.

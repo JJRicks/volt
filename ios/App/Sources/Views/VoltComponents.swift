@@ -1,19 +1,24 @@
 // Building blocks for the Android look on every screen (Ui.java's tiles, buttons and type): a page with Volt's
-// background and a Saira title, rounded surface cards, the red primary button, the icon square, the Simulation banner.
-// Navigation, sheets, safe areas, Dynamic Type and permission prompts stay iOS's own.
+// background and a Saira title fixed above its scroll, rounded surface cards, the red primary button, the icon square,
+// the Simulation banner. The page header's back link is PageHeader's; the push between pages, sheets, safe areas,
+// Dynamic Type and permission prompts stay iOS's own.
 
 import SwiftUI
 import UIKit
 import VoltKit
 
 /// A scrolling page in Volt's colours with a big Saira title, and an optional pinned bottom button (Android's
-/// "Continue" / "Save and continue").
+/// "Continue" / "Save and continue"). The title (and the connection line above it) stays fixed above the scroll while the
+/// page scrolls, as Android's header does (MainActivity.makeCompactHeader: the header above `pageFrame`); the subtitle
+/// scrolls with the page, as Android's page text does.
 struct VoltPage<Content: View, Bottom: View>: View {
     let title: String
     var subtitle: String? = nil
     /// The page's HubPages id: its header shows the connection line while the scooter isn't connected
     /// (HubPages.headerConnectionLine; never on Settings). nil: no line (setup screens, sheets).
     var page: String? = nil
+    /// A title drawn by the page itself (Data's Live Stats title with its live dot), fixed in place of `title`.
+    var titleView: AnyView? = nil
     @ViewBuilder let content: Content
     @ViewBuilder let bottom: Bottom
     /// The routed page's id (AreaRegistry), for the column cap when `page` isn't given.
@@ -30,25 +35,17 @@ struct VoltPage<Content: View, Bottom: View>: View {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: VoltMetrics.cardGap) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let page { PageConnectionLineView(page: page) }
-                    // A page whose heading is its own (a ride's details) passes no title.
-                    if !title.isEmpty {
-                        Text(title)
-                            .font(VoltType.pageTitle.font)
-                            .foregroundStyle(VoltPalette.text)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(VoltType.body.font)
-                            .foregroundStyle(VoltPalette.muted)
-                    }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(VoltType.body.font)
+                        .foregroundStyle(VoltPalette.muted)
+                        .padding(.bottom, 6)
                 }
-                .padding(.bottom, title.isEmpty && subtitle == nil ? 0 : 6)
                 content
             }
             .padding(.horizontal, VoltMetrics.pageSide)
+            // HubPages.PAGE_TOP_DP: the scroll's own room under the header.
+            .padding(.top, VoltPageHeader.scrollTop)
             // The content keeps to the column, centred; the scroll view and the page's background keep the window.
             .pageColumn(columnMax)
             // The page's top, where PageTopReset scrolls (a background: it takes no room).
@@ -60,13 +57,25 @@ struct VoltPage<Content: View, Bottom: View>: View {
         .modifier(PageTopReset(page: page ?? routedPage, proxy: proxy))
         }
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
+        // Fixed above the scroll: the page scrolls under it, never moving it.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if VoltPageHeader.shows(title: title, page: page, titleView: titleView) {
+                VoltPageHeader(title: title, page: page, titleView: titleView)
+                    .padding(.horizontal, VoltMetrics.pageSide)
+                    .pageColumn(columnMax)
+                    .background(VoltPalette.background)
+            }
+        }
+        // Only a page with a bottom button gets the inset: an empty one takes the whole height left under the header (an
+        // EmptyView's padding and frame are greedy there), which leaves the scroll no visible room, and SwiftUI then
+        // draws none of the page under a fixed title.
+        .modifier(VoltPageBottom(shows: Bottom.self != EmptyView.self) {
             bottom
                 .padding(.horizontal, VoltMetrics.pageSide)
                 .pageColumn(columnMax)
                 .padding(.bottom, 8)
-                .background(VoltPalette.background.opacity(Bottom.self == EmptyView.self ? 0 : 1))
-        }
+                .background(VoltPalette.background)
+        })
         .background(VoltPalette.background.ignoresSafeArea())
         .toolbarBackground(VoltPalette.background, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
@@ -74,12 +83,71 @@ struct VoltPage<Content: View, Bottom: View>: View {
 }
 
 extension VoltPage where Bottom == EmptyView {
-    init(title: String, subtitle: String? = nil, page: String? = nil, @ViewBuilder content: () -> Content) {
+    init(title: String, subtitle: String? = nil, page: String? = nil, titleView: AnyView? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.subtitle = subtitle
         self.page = page
+        self.titleView = titleView
         self.content = content()
         self.bottom = EmptyView()
+    }
+}
+
+/// VoltPage's pinned bottom button (Android's "Continue"), when it has one.
+private struct VoltPageBottom<Bar: View>: ViewModifier {
+    let shows: Bool
+    @ViewBuilder let bar: () -> Bar
+
+    func body(content: Content) -> some View {
+        if shows { content.safeAreaInset(edge: .bottom) { bar() } } else { content }
+    }
+}
+
+/// VoltPage's fixed part (Android's header under its back link): the connection line, then the 24 pt title 2 pt down,
+/// 6 pt above the scroll. Nothing to show (a ride's details, whose heading is its own): no room at all.
+struct VoltPageHeader: View {
+    let title: String
+    let page: String?
+    var titleView: AnyView? = nil
+
+    /// MainActivity.addPageTitle's 2 dp over the title, the header's 6 dp under it, and the scroll's own 6 dp
+    /// (HubPages.PAGE_TOP_DP).
+    static let titleTop: CGFloat = 2
+    static let bottom: CGFloat = 6
+    static let scrollTop: CGFloat = 6
+
+    /// Whether there is anything to fix above the page.
+    static func shows(title: String, page: String?, titleView: AnyView?) -> Bool {
+        page != nil || !title.isEmpty || titleView != nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let page { PageConnectionLineView(page: page) }
+            if let titleView {
+                titleView.padding(.top, Self.titleTop)
+            } else if !title.isEmpty {
+                Text(title)
+                    .font(VoltType.pageTitle.font)
+                    .foregroundStyle(VoltPalette.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, Self.titleTop)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, title.isEmpty && titleView == nil ? 0 : Self.bottom)
+        .background(GeometryReader { g in
+            Color.clear.preference(key: PageHeaderFrameKey.self, value: g.frame(in: .global))
+        })
+    }
+}
+
+/// Where VoltPage's fixed header sits on screen (tests: it stays put while the page scrolls).
+struct PageHeaderFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
     }
 }
 

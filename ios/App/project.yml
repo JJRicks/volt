@@ -134,6 +134,8 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        # Tests/TestRunGuard.swift: made once when the bundle loads; keeps every test from leaving Volt in the background.
+        INFOPLIST_KEY_NSPrincipalClass: VoltTestRunGuard
         PRODUCT_BUNDLE_IDENTIFIER: $(VOLT_BUNDLE_ID).tests
         TARGETED_DEVICE_FAMILY: "1"
   # The owner page's SpringBoard shots of the home-screen widgets (tools/widget-shots.sh); not part of Volt's tests.
