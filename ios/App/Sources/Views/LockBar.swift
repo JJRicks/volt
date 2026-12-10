@@ -405,12 +405,15 @@ private struct HomeLockDrawing: View, Animatable {
 
     /// Ui's dim (Android): the unavailable thumb. The unlocked word and arrow are LockThumbInk.unlockedWord (#965).
     static let dim = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x878982) : UIColor(hex: 0x7A7C76) })
+    /// Riding mode's switch (LockWaitLook): a waiting change reads Updating… in the confirmed state's colours.
+    @Environment(\.lockWaitSaysUpdating) private var waitSaysUpdating
 
     var body: some View {
         let available = bar.target != nil || bar.pending
         let known = bar.state != .unknown
         let locked = resting == 1
-        let unlocked = !locked && known
+        // The colours: the knob's side, or riding mode's confirmed state while a change waits (looksLocked).
+        let unlocked = !LockWaitLook.looksLocked(knobLocked: locked, bar: bar, waitSaysUpdating: waitSaysUpdating) && known
         let dark = scheme == .dark
         let w = size.width, h = size.height
         let radius = min(20, h / 2)
@@ -488,20 +491,28 @@ private struct HomeLockDrawing: View, Animatable {
 
     /// The state word ("Locked", "Unlocked"): 15 pt semibold, 13 where 15 doesn't fit, one line.
     private func word(locked: Bool, unlocked: Bool, available: Bool) -> some View {
-        // While a change waits the switch keeps the state word of the side asked for (lockRungs of the shown value); the
-        // spinner on the thumb says it's waiting.
-        let shown: String = bar.pending ? (locked ? ControlsText.lockLocked : ControlsText.lockUnlocked) : bar.word
+        // While a change waits Clean Home's switch keeps the state word of the side asked for (lockRungs of the shown value)
+        // and riding mode's says Updating… (shownWord); the spinner on the thumb says it's waiting.
+        let shown = LockWaitLook.shownWord(knobLocked: locked, bar: bar, waitSaysUpdating: waitSaysUpdating)
         let color: Color = !available ? HomeLockDrawing.dim : unlocked ? VoltPalette.unlockedWord : VoltPalette.text
         return ViewThatFits(in: .horizontal) {
             Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.wordSp) * textScale)).lineLimit(1).fixedSize()
             Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.smallWordSp) * textScale)).lineLimit(1).fixedSize()
-            Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.smallWordSp) * textScale))
-                .lineLimit(1).minimumScaleFactor(0.5)
+            if waitSaysUpdating && bar.pending {
+                // A long Updating… (Bezig met bijwerken…) that fits neither size leaves the lane empty: the knob's spinner
+                // says it's waiting and VoiceOver says Updating; never a shrunken word (the narrow-label ladder).
+                Color.clear.frame(width: 0, height: 0)
+            } else {
+                Text(shown).font(.custom(Saira.Weight.semibold.rawValue, fixedSize: CGFloat(HomeLockBarFit.smallWordSp) * textScale))
+                    .lineLimit(1).minimumScaleFactor(0.5)
+            }
         }
         .foregroundStyle(color)
     }
 
     private func thumb(available: Bool, locked: Bool, dark: Bool) -> some View {
+        // The knob's side, or riding mode's confirmed state while a change waits (LockWaitLook).
+        let locked = LockWaitLook.looksLocked(knobLocked: locked, bar: bar, waitSaysUpdating: waitSaysUpdating)
         let fill: Color
         switch LockThumbInk.thumb(available: available, locked: locked, dark: dark) {
         case .dim: fill = HomeLockDrawing.dim
@@ -598,6 +609,35 @@ final class LockTrailBox {
 /// Android's settle window (LockControl): a change moves the knob to its side over 180 ms, and a touch that starts
 /// meanwhile does nothing. Kept with Reduce Motion on as well (#883 r1 F02): a second touch right after a slide can't
 /// ask for the other side and so drop a lock still queued behind another write (LockTapQueue.request).
+/// Riding mode's switch never names a state the scooter hasn't confirmed: while a change waits (held for a full stop, or
+/// sent and not yet read back) it says Updating… in the confirmed state's colours, the knob on the asked side with its
+/// spinner. Clean Home's keeps Android's look (the asked side's word). The lead's rule beats Android here: its riding
+/// switch draws the waiting side's word (IOS-ANDROID-DIFFERENCES.md, RB4). RidingLock sets it through the environment.
+enum LockWaitLook {
+    /// The state the colours show (true: locked): the knob's side, or while a change waits on riding mode's switch, the
+    /// state the scooter last confirmed (unknown draws as locked: the neutral look).
+    static func looksLocked(knobLocked: Bool, bar: ControlPanel.LockBar, waitSaysUpdating: Bool) -> Bool {
+        waitSaysUpdating && bar.pending ? bar.state != .unlocked : knobLocked
+    }
+
+    /// The switch's word: the confirmed state, or while a change waits, Clean Home's asked side (Android) or riding mode's
+    /// Updating… (ControlPanel.LockBar.word), so riding mode never reads Locked or Unlocked before the scooter confirms.
+    static func shownWord(knobLocked: Bool, bar: ControlPanel.LockBar, waitSaysUpdating: Bool) -> String {
+        guard bar.pending, !waitSaysUpdating else { return bar.word }
+        return knobLocked ? ControlsText.lockLocked : ControlsText.lockUnlocked
+    }
+}
+
+private struct LockWaitSaysUpdatingKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// LockWaitLook: on for riding mode's switch only.
+    var lockWaitSaysUpdating: Bool {
+        get { self[LockWaitSaysUpdatingKey.self] }
+        set { self[LockWaitSaysUpdatingKey.self] = newValue }
+    }
+}
+
 struct LockSettle {
     static let seconds: TimeInterval = 0.18
     private(set) var until: Date?
