@@ -198,14 +198,16 @@ struct VoltPrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? Color.white : VoltPalette.muted)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
                 .fill(enabled ? VoltPalette.accent : VoltPalette.raised))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: VoltPress.primaryTint)
     }
 }
 
-/// A rounded card on Volt's surface colour; `outlined` draws Android's hairline.
+/// A rounded card on Volt's surface colour; `outlined` draws Android's hairline. `clips` keeps edge-to-edge rows inside
+/// the card's corners, so a first or last row's press tint follows the card's outline as Android's ripple does.
 struct VoltCard<Content: View>: View {
     var padding: CGFloat = VoltMetrics.cardPadding
     var outlined = false
+    var clips = false
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -213,8 +215,22 @@ struct VoltCard<Content: View>: View {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(VoltPalette.surface))
+            .modifier(VoltCardClip(on: clips))
             .overlay(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous)
                 .strokeBorder(outlined ? VoltPalette.outline : .clear, lineWidth: 1))
+    }
+}
+
+/// VoltCard's `clips`: the card's corners clip its content only when asked, so other cards keep drawing as before.
+private struct VoltCardClip: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content.clipShape(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous))
+        } else {
+            content
+        }
     }
 }
 
@@ -267,7 +283,7 @@ struct SimulationBand: View {
                 .background(VoltPalette.accent, ignoresSafeAreaEdges: [])
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(L.simulationBannerAccessibility)
         .accessibilityIdentifier("simulation-banner")
     }

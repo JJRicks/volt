@@ -120,6 +120,7 @@ struct AllRidesRecordCard: View {
                         .buttonStyle(VoltSecondaryButtonStyle())
                         .padding(.vertical, 4)
                         .accessibilityIdentifier("rides-connect-to-record")
+                        .voltRevealed()
                 }
             }
             // ui.card() with 12 dp sides, 10 dp above the button and 6 below the card's last button.
@@ -127,6 +128,7 @@ struct AllRidesRecordCard: View {
             .padding(.top, 10)
             .padding(.bottom, 6)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.cardRadius, style: .continuous).fill(VoltPalette.surface))
+            .voltRevealed()
             .alert(TextCatalog.string("ios_connection_bluetooth_off_hint"), isPresented: $showingBluetoothHint) {
                 Button(TextCatalog.string("common_ok")) {}
             }
@@ -156,6 +158,6 @@ private struct AllRidesRecordButtonStyle: ButtonStyle {
             .foregroundStyle(live ? Color.white : VoltPalette.muted)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous)
                 .fill(live ? VoltPalette.accent : VoltPalette.raised))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: VoltPress.primaryTint)
     }
 }

@@ -144,7 +144,7 @@ struct HomeReadingsSlotRow: View {
             .frame(minHeight: 60)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
         .accessibilityAddTraits(.isButton)
@@ -220,7 +220,7 @@ struct HomeReadingPicker: View {
             .frame(minHeight: 60)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name + ", " + below)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

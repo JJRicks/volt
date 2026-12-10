@@ -30,6 +30,9 @@ struct LockBarView: View {
     /// The warning buzz when a note appears under the bar (a refusal or a doubt). Riding mode's bar plays none: riding mode
     /// buzzes its own reject for every refused tap, so one refusal buzzes once (Android's single Haptics.reject).
     var refusalWarning = true
+    /// The note's line under the bar. Riding mode's switch has none (MainActivity.ridingLock: the switch alone); its notes
+    /// float at the foot as Android's toasts (RidingModel.lockBarNote), so the stopped controls never move.
+    var noteBelow = true
     /// Riding mode's switch never names a state the scooter hasn't confirmed: while a change waits (held for a full stop, or
     /// sent and not yet read back) it says Updating… in the confirmed state's colours, the knob on the asked side with its
     /// spinner. Clean Home's keeps Android's look (the asked side's word). The lead's rule beats Android here: its riding
@@ -64,7 +67,7 @@ struct LockBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if bar.live || bar.pending { liveBar } else { offline }
-            if let note = bar.note {
+            if noteBelow, let note = bar.note {
                 Text(note)
                     .font(VoltType.caption.weight(.semibold).font)
                     .foregroundStyle(VoltPalette.accentText)
@@ -307,7 +310,7 @@ struct LockBarView: View {
                     .overlay(ButtonShape(stacked: stacked).strokeBorder(VoltPalette.outline, lineWidth: 1))
                     .foregroundStyle(VoltPalette.text)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltButton(filled: false))
             .fixedSize(horizontal: !stacked, vertical: true)
             .accessibilityLabel(L.cancelConnection)
         } else if let connect {
@@ -316,7 +319,7 @@ struct LockBarView: View {
                     .background(ButtonShape(stacked: stacked).fill(VoltPalette.accent))
                     .foregroundStyle(.white)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltButton(filled: true))
             .fixedSize(horizontal: !stacked, vertical: true)
         }
     }

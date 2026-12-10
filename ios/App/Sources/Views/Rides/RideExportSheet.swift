@@ -114,7 +114,7 @@ struct RideExportSheet: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!offered)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)

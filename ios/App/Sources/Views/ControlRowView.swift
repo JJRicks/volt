@@ -227,7 +227,7 @@ struct ControlRowView: View {
                     VoltLineIcon(key: "chevron", size: 15).foregroundStyle(VoltPalette.muted).accessibilityHidden(true)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .disabled(!row.tappable)
             .accessibilityLabel(row.rowName)
             .accessibilityValue(spokenState)

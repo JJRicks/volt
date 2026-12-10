@@ -276,7 +276,7 @@ struct SetupWaysSummary: View {
                     .frame(minHeight: SetupLayout.linkMinHeight)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityIdentifier("setup_ways_change")
     }
 }

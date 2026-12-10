@@ -256,7 +256,7 @@ private struct RideDetailContent: View {
             RidePill(text: d.directionChip, color: d.directionConfirmed ? VoltPalette.ok : RideColors.orange)
                 .frame(minHeight: 48)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityHint(d.directionReason)
     }
 
@@ -284,7 +284,7 @@ private struct RideDetailContent: View {
                         .frame(width: 52, height: 52)
                         .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityLabel(L.rideRename)
                 .accessibilityIdentifier("ride-rename")
             }
@@ -330,7 +330,7 @@ struct RideStatTiles: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(descriptions[i] ?? (t.label + ", " + t.value))
         if let reason = reasons[i] {
-            Button { tap(reason) } label: { body }.buttonStyle(.plain).accessibilityHint(reason)
+            Button { tap(reason) } label: { body }.buttonStyle(.voltRow).accessibilityHint(reason)
         } else {
             body
         }
@@ -429,7 +429,7 @@ private struct RideValueRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.partialSpoken ?? (row.label + ", " + row.value))
         if let reason = row.reason {
-            Button { tap(reason) } label: { content }.buttonStyle(.plain).accessibilityHint(reason)
+            Button { tap(reason) } label: { content }.buttonStyle(.voltRow).accessibilityHint(reason)
         } else {
             content
         }
@@ -527,7 +527,7 @@ struct RideDangerButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: VoltMetrics.buttonMinHeight)
             .foregroundStyle(VoltPalette.accentText)
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.accent.opacity(0.12)))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .voltPress(configuration.isPressed, tint: VoltPress.dangerTint)
     }
 }
 

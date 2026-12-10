@@ -377,6 +377,7 @@ struct RidingScreenCover: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.ridingMessageFrame) private var messageFrame
     /// The crossfade's share shown (0 to 1).
     @State private var shown = 0.0
 
@@ -404,9 +405,19 @@ struct RidingScreenCover: View {
                     .accessibilityHidden(true)
             }
             // The ride messages and the too-short ride's Undo bar over riding mode, as Android's maybeShowUndoBar puts
-            // them over it (the cover would otherwise hide RootView's own): the messages at the foot, the Undo bar at the
-            // top under the status bar (ShortRideUndoBar's atTop in riding mode).
-            .overlay(alignment: .bottom) { asRidingMode(RideOverlay(parts: .messages).padding(.bottom, 8)) }
+            // them over it (the cover would otherwise hide RootView's own): the messages at the foot, or just above the
+            // stopped controls while they show, never over Lock and never taking a touch (#1056 r1 F04), and the Undo bar
+            // at the top under the status bar (ShortRideUndoBar's atTop in riding mode).
+            .overlayPreferenceValue(RidingMessageFloor.Key.self, alignment: .bottom) { controls in
+                GeometryReader { g in
+                    let lift = RidingMessageFloor.lift(tops: controls.map { g[$0].minY }, height: g.size.height)
+                    asRidingMode(RideOverlay(parts: .messages))
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { messageFrame?($0) }
+                        .padding(.bottom, lift)
+                        .frame(width: g.size.width, height: g.size.height, alignment: .bottom)
+                }
+                .allowsHitTesting(false)
+            }
             .overlay(alignment: .top) { asRidingMode(RideOverlay(parts: .undoAtTop)) }
             .statusBarHidden(RidingBars.hidesStatusBar(hideStatusBar))
             .persistentSystemOverlays(.hidden)
@@ -428,6 +439,39 @@ struct RidingScreenCover: View {
     }
 }
 
+/// Where riding mode's floating message sits (#1056 r1 F04): at the foot, or, while the stopped controls show, its foot
+/// 8 pt above their top, so a Lock refusal never hides the switch's state. It takes no touches either, so a retap on the
+/// switch always lands. Android's toast floats over the window the same way, apart from its views.
+enum RidingMessageFloor {
+    /// The stopped controls' bounds (Lock and Record, each RidingStoppedOver showing them).
+    struct Key: PreferenceKey {
+        static let defaultValue: [Anchor<CGRect>] = []
+        static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) { value += nextValue() }
+    }
+
+    /// The foot's padding under the overlay (which keeps its own 12 under the message), and the clearance over the controls.
+    static let foot: CGFloat = 8, clear: CGFloat = 8
+
+    /// The padding under the message overlay in a riding screen `height` tall: the foot, or enough that the message's foot
+    /// is `clear` above the highest stopped control's top.
+    static func lift(tops: [CGFloat], height: CGFloat) -> CGFloat {
+        guard let top = tops.min(), top.isFinite else { return foot }
+        return Swift.max(foot, height - top + clear - CGFloat(ShortRideUndoLayout.margin))
+    }
+}
+
+private struct RidingMessageFrameKey: EnvironmentKey {
+    static let defaultValue: ((CGRect) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Tests: riding mode's floating message in the window, as laid out.
+    var ridingMessageFrame: ((CGRect) -> Void)? {
+        get { self[RidingMessageFrameKey.self] }
+        set { self[RidingMessageFrameKey.self] = newValue }
+    }
+}
+
 /// The Ride page's Riding mode tile (RidesScreen's filled red tile beside Record ride): "Open riding mode". Its settings
 /// page is the Ride page's Riding mode row (HubPages.RIDE_RIDING), under Recording settings.
 struct RidingModeTile: View {
@@ -443,7 +487,7 @@ struct RidingModeTile: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(VoltPressStyle(tint: VoltPress.primaryTint, shape: .rounded(18), scales: true))
         .accessibilityIdentifier("ride-open-riding")
         .accessibilityLabel(TextCatalog.string("hub_ride_open_riding"))
     }

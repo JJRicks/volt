@@ -267,7 +267,7 @@ struct BackupPage: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .disabled(!enabled)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(detail.isEmpty ? label : L.backupCategorySpoken(label, detail.replacingOccurrences(of: " · ", with: ", ")))

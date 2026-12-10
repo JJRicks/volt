@@ -222,7 +222,7 @@ struct JustBackBasemapSwitch: View {
             .frame(width: 48, height: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltDisc(onAccent: on))
         .accessibilityLabel(L.mapsBasemap)
         .accessibilityValue(on ? L.on : L.off)
         .accessibilityAddTraits(.isToggle)

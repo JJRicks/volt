@@ -30,7 +30,7 @@ struct OverviewSection: View {
                         Image(systemName: "arrow.up.arrow.down").voltSymbol(18).foregroundStyle(VoltPalette.text)
                             .frame(width: 48, height: 48).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .accessibilityLabel(L.statsFavouritesReorderDescription)
                 }
             }
@@ -46,7 +46,7 @@ struct OverviewSection: View {
                         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .strokeBorder(VoltPalette.stale, style: StrokeStyle(lineWidth: 1, dash: [6, 5])))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.voltRow)
                 .accessibilityIdentifier("stats-empty-favourites")
             } else {
                 VoltCard(padding: 0) {
@@ -80,7 +80,7 @@ struct OverviewSection: View {
                              cue: DataDriveMode.cue(r.key, number: r.number, value: r.value, product: product))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
         }
     }
 

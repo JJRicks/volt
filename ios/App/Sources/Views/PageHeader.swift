@@ -84,7 +84,7 @@ struct PageBackLink: View {
             .frame(minHeight: PageHeader.rowHeight)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(PageHeader.spoken(title))
         .accessibilityAddTraits(.isButton)

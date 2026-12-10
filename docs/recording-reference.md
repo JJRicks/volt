@@ -158,7 +158,27 @@ connected scooter showed no motion for 10 minutes; older readers ignore it, or
 read the last two as a rider's stop. The STOP row keeps the real time it was written; the
 shown end (`shownEndWallMs`, `shownElapsedMs` in analysis JSON, `stopReason`
 `automatic_quiet_disconnect`) is the last real reading, or the last motion for
-`automatic_no_motion`. Analysis JSON contains
+`automatic_no_motion`.
+
+`FAST` rows (Volt 2.0.9) hold the faster live readings riding mode shows, on a scooter
+already showing them: speed (`speed_kmh`, source command `113`) and battery voltage and
+current (`voltage_v` and `current_a`, `114`, two rows with the same clocks). Each one is
+written only after the scooter's next regular update agreed with it. They come right
+after a frame's `COMMIT` (written just after the frame, so a write cut short by full
+storage loses only `FAST` rows, never a frame), with the same 15 columns: `monotonic_ms` and
+`sensor_updated_monotonic_ms` are when the answer arrived, `frame` is the frame they
+follow, and `details` is `asked=<monotonic ms>`, when Volt asked. A reader counts one only
+when nothing but `FAST` rows came since that frame's `COMMIT`, it arrived no later than
+the frame and at most 5 seconds before it (and not before the first frame after a gap),
+and its value is in range; anything else is ignored on its own and never drops a frame.
+Journal repair (after a crash, or before a rename) agrees: a `FAST` row inside a frame
+(never written by Volt) is dropped and the frame kept.
+They raise a ride's maximum speed, peak power and maximum current; energy, distance,
+averages and coverage stay on the once-a-second frames. The expanded ride graph draws
+them in Wheel speed, Power and Voltage. Older Volt versions and the iPhone app skip them
+as an unknown event, so they read the same ride at the once-a-second detail.
+
+Analysis JSON contains
 unit-explicit quantities, coverage and session metadata. `null` means
 insufficient evidence, not zero.
 

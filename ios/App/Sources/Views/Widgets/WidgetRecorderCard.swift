@@ -198,7 +198,7 @@ struct RecorderWidget: View {
                 .frame(width: 48, height: 48)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(TextCatalog.string("dashboard_view_rides"))
         .accessibilityIdentifier("widget-recorder-rides")
     }

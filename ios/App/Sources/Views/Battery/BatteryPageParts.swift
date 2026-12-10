@@ -63,7 +63,7 @@ struct BatteryLinkRow: View {
                     .accessibilityHidden(true)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(title)
         .accessibilityIdentifier("hub-link-" + page)
     }

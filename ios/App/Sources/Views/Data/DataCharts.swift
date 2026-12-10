@@ -151,7 +151,7 @@ struct DataWindowPicker: View {
             .background(RoundedRectangle(cornerRadius: VoltMetrics.buttonRadius, style: .continuous).fill(VoltPalette.raised))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.voltRow)
         .accessibilityLabel(L.statsWindowDescription(label))
         .accessibilityIdentifier("stats-chart-window")
         .sheet(isPresented: $open) { choicesSheet(labels) }
@@ -166,7 +166,7 @@ struct DataWindowPicker: View {
                 Button { open = false } label: {
                     Text("×").font(VoltTypeSpec(.regular, 26, .title).font).foregroundStyle(VoltPalette.text).frame(width: 48, height: 48)
                 }
-                .buttonStyle(.plain).accessibilityLabel(L.statsWindowClose)
+                .buttonStyle(.voltRow).accessibilityLabel(L.statsWindowClose)
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
@@ -178,7 +178,7 @@ struct DataWindowPicker: View {
                             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(chosen ? VoltPalette.accent : VoltPalette.raised))
                             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(chosen ? .clear : VoltPalette.outline, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.voltRow)
                     .accessibilityLabel(L.statsWindowChoice(label))
                     .accessibilityAddTraits(chosen ? .isSelected : [])
                 }
@@ -254,7 +254,7 @@ struct DataChartCard: View {
                 Image(systemName: "arrow.up.left.and.arrow.down.right").voltSymbol(18).foregroundStyle(VoltPalette.text)
                     .frame(width: 48, height: 48).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.voltRow)
             .accessibilityLabel(L.statsChartExpand(name))
         }
     }
@@ -332,7 +332,7 @@ private struct DataChartExpanded: View {
                 Button { dismiss() } label: {
                     Text("×").font(VoltTypeSpec(.regular, 26, .title).font).foregroundStyle(VoltPalette.text).frame(width: 48, height: 48)
                 }
-                .buttonStyle(.plain).accessibilityLabel(L.statsChartClose)
+                .buttonStyle(.voltRow).accessibilityLabel(L.statsChartClose)
             }
             DataWindowPicker(choices: choices)
             DataChartCard(key: key, context: context, choices: choices, favourite: false, expanded: true)

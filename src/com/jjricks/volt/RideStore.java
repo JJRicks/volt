@@ -110,6 +110,91 @@ public final class RideStore {
         }
     }
 
+    /*
+     * FAST rows (2.0.9, docs/recording-reference.md): the faster readings riding mode shows (FastSpeedReads' 0x71 speed,
+     * FastPowerReads' 0x72 voltage and current), each kept only once the scooter's next push confirmed it. They use the
+     * journal's 15 columns and header unchanged and sit right after a frame's COMMIT (written just after the frame, in a
+     * write of their own: sample()), so every older reader (Android 2.0.8 and earlier, today's iPhone) skips them as an
+     * unknown event without dropping a frame:
+     *   1,FAST,<utc>,<wall>,<mono landed>,<frame k>,speed_kmh|voltage_v|current_a,<value>,,km/h|V|A,113|114,<mono landed>,,,asked=<mono>
+     * A reader counts one only when it follows frame k's COMMIT with nothing but FAST rows between, landed at most
+     * FAST_MAX_AGE_MS before frame k and no earlier than the first frame of k's segment, and its value is in range
+     * (Accumulator.fast). Voltage and current with the same clocks are one pair: one power value.
+     */
+    static final String FAST_ROW = "FAST";
+    static final int FAST_SPEED_COMMAND = 0x71, FAST_POWER_COMMAND = 0x72;
+    /** The oldest a FAST row may be against the frame it follows. */
+    static final long FAST_MAX_AGE_MS = 5000;
+    /** At most this many readings follow one frame (the recorder's own cap is 5 a second per kind). */
+    static final int MAX_FAST_PER_FRAME = 50;
+
+    /** One push-confirmed fast reading for {@link #sample(long, long, Map, List)}: a speed, or a voltage and current pair. */
+    public static final class Fast {
+        final boolean speed;
+        final double first, second;
+        /** When the answer landed and when it was asked (the journal's monotonic clock; asked -1 for unknown). */
+        public final long landedMonoMs, askedMonoMs;
+        private Fast(boolean speed, double first, double second, long landed, long asked) {
+            this.speed = speed; this.first = first; this.second = second; landedMonoMs = landed; askedMonoMs = asked;
+        }
+        public static Fast speed(double kmh, long landedMonoMs, long askedMonoMs) { return new Fast(true, kmh, Double.NaN, landedMonoMs, askedMonoMs); }
+        public static Fast power(double volts, double amps, long landedMonoMs, long askedMonoMs) { return new Fast(false, volts, amps, landedMonoMs, askedMonoMs); }
+        public boolean isSpeed() { return speed; }
+        public double speedKmh() { return speed ? first : Double.NaN; }
+        public double voltageV() { return speed ? Double.NaN : first; }
+        public double currentA() { return speed ? Double.NaN : second; }
+        /** The value is one a reader counts (fastSpeed, fastVoltage, fastCurrent). */
+        boolean inRange() { return speed ? fastSpeed(first) : fastVoltage(first) && fastCurrent(second); }
+    }
+    static boolean fastSpeed(double kmh) { return Double.isFinite(kmh) && kmh >= 0 && kmh <= 200; }
+    static boolean fastVoltage(double volts) { return Double.isFinite(volts) && volts > 0 && volts <= 200; }
+    static boolean fastCurrent(double amps) { return Double.isFinite(amps) && Math.abs(amps) <= 500; }
+
+    /** A line of FAST samples on the ride's chart clock (elapsed ms), in journal order; for the expanded chart. */
+    public static final class FastLine {
+        private long[] elapsed = new long[16];
+        private float[] value = new float[16];
+        private int[] segment = new int[16], frame = new int[16];
+        private int size;
+        public int size() { return size; }
+        public long elapsedMs(int i) { return elapsed[i]; }
+        public float value(int i) { return value[i]; }
+        public int segment(int i) { return segment[i]; }
+        /** The index in {@link Detail#points} of the frame this sample followed. */
+        public int frame(int i) { return frame[i]; }
+        void add(long at, double v, int seg, int point) {
+            if (size == elapsed.length) {
+                int grown = size * 2;
+                elapsed = java.util.Arrays.copyOf(elapsed, grown); value = java.util.Arrays.copyOf(value, grown);
+                segment = java.util.Arrays.copyOf(segment, grown); frame = java.util.Arrays.copyOf(frame, grown);
+            }
+            elapsed[size] = at; value[size] = (float) v; segment[size] = seg; frame[size] = point; size++;
+        }
+    }
+    /** A growable long array (Detail's reading clocks). */
+    private static final class Longs {
+        long[] values = new long[64]; int size;
+        void add(long v) { if (size == values.length) values = java.util.Arrays.copyOf(values, size * 2); values[size++] = v; }
+        long[] toArray() { return java.util.Arrays.copyOf(values, size); }
+    }
+    /**
+     * A finished ride's full detail for the expanded chart ({@link RideStore#fullDetail}): every frame's point, when each
+     * point's speed and voltage/power reading was taken (its push's sensor clock, Long.MIN_VALUE for none), and the FAST
+     * samples per line. A ride without FAST rows has empty lines and charts exactly as {@link RideStore#fullTrend}'s points.
+     */
+    public static final class Detail {
+        public final List<Point> points;
+        final long[] speedReadMono, electricalReadMono;
+        public final FastLine speed, voltage, power;
+        private Detail(Accumulator a) {
+            points = Collections.unmodifiableList(a.points);
+            speedReadMono = a.speedReads.toArray(); electricalReadMono = a.electricalReads.toArray();
+            speed = a.fastSpeedLine; voltage = a.fastVoltageLine; power = a.fastPowerLine;
+        }
+        /** The sensor clock of point i's speed (speed true) or voltage and power reading, Long.MIN_VALUE for none. */
+        public long readMono(int i, boolean speed) { return (speed ? speedReadMono : electricalReadMono)[i]; }
+    }
+
     public static final class Point {
         public final long wallMs, monotonicMs, elapsedMs;
         public final int segment;
@@ -725,7 +810,7 @@ public final class RideStore {
                 "", "", "", "", candidate.direction.name(), timeZoneDetail(timeZone));
         writeNew(file(id), HEADER + start);
         active = candidate;
-        tailTorn = false;
+        tailTorn = false; fastCut = -1;
         return id;
     }
 
@@ -737,6 +822,21 @@ public final class RideStore {
     /** The map is a current snapshot, including unavailable/stale fields if desired. */
     public synchronized void sample(long wallMillis, long monotonicMillis,
             Map<String, Sample> values) throws IOException {
+        sample(wallMillis, monotonicMillis, values, null);
+    }
+    /**
+     * As above, with push-confirmed fast readings (FastRecording) written as FAST rows right after the frame's COMMIT,
+     * sorted by when they landed. Only readings a reader would count are written (Accumulator.fast's rule: landed no later
+     * than this frame, at most FAST_MAX_AGE_MS before it and not before its segment's first frame, value in range), at
+     * most MAX_FAST_PER_FRAME of them (the newest). The rest are dropped.
+     * <p>
+     * The frame (BEGIN..COMMIT) is its own write, as before 2.0.9, and is counted only once it is saved; its FAST rows
+     * follow in a second write (appendFast). So a write cut short keeps or loses the frame on disk and in memory alike:
+     * stop()'s keep rule and the next frame's number always match the journal (#1053 round 1, F04). A FAST write that
+     * fails loses only that frame's FAST rows, on disk and in memory, and doesn't fail the sample.
+     */
+    public synchronized void sample(long wallMillis, long monotonicMillis,
+            Map<String, Sample> values, List<Fast> fast) throws IOException {
         if (active == null) return;
         Map<String, Sample> bounded = new LinkedHashMap<String, Sample>();
         if (values != null) for (Map.Entry<String, Sample> entry : values.entrySet()) {
@@ -757,8 +857,57 @@ public final class RideStore {
                     Integer.toString(s.sourceCmd), Long.toString(s.updatedMonoMs), age, "", ""));
         }
         rows.append(row("COMMIT", wallMillis, monotonicMillis, frame, "", Integer.toString(bounded.size()), "", "", "", "", "", "", ""));
+        List<String[]> fastRows = fastRows(wallMillis, monotonicMillis, frame, fast);
         appendActive(rows.toString());
         active.accept(wallMillis, monotonicMillis, bounded);
+        active.committed(frame);
+        if (!fastRows.isEmpty()) appendFast(frame, fastRows);
+    }
+    /**
+     * Writes frame `frame`'s FAST rows right after its COMMIT (sample() has just saved and counted the frame), then counts
+     * them in the active summary exactly as a replay reads them back. When the write fails (storage full), the rows it
+     * left are cut off at once, back to the COMMIT: the frame keeps none of its FAST rows, on disk or in memory, and the
+     * sample doesn't fail (the next frame's own write meets a full disk, if it still is). Should the cut fail too, the
+     * next write cuts there first ({@link #fastCut}).
+     */
+    private void appendFast(String frame, List<String[]> fastRows) {
+        StringBuilder text = new StringBuilder();
+        for (String[] f : fastRows) text.append(row(FAST_ROW, Long.parseLong(f[0]), Long.parseLong(f[1]), frame, f[2], f[3], "", f[4], f[5], f[1], "", "", f[6]));
+        File journal = file(active.id);
+        long cut = journal.length();
+        try { append(journal, text.toString()); }
+        catch (IOException | RuntimeException failed) {
+            active.closeFast();
+            tailTorn = true; fastCut = cut;
+            try { cutTo(journal, cut); tailTorn = false; fastCut = -1; } catch (IOException | RuntimeException stillTorn) { }
+            return;
+        }
+        for (String[] f : fastRows) active.fast(frame, f[2], Double.valueOf(f[3]), Integer.parseInt(f[5]), Long.parseLong(f[1]), Long.parseLong(f[1]));
+    }
+    /** The FAST rows for frame (wall, mono), as {wall, mono, key, numeric, unit, command, details}, sorted by mono. */
+    private List<String[]> fastRows(long wall, long mono, String frame, List<Fast> fast) {
+        if (fast == null || fast.isEmpty()) return Collections.emptyList();
+        long floor = active.nextSegmentStartMono(mono);
+        ArrayList<Fast> kept = new ArrayList<Fast>();
+        for (Fast f : fast) {
+            if (f == null || !f.inRange()) continue;
+            long landed = f.landedMonoMs;
+            if (landed > mono || mono - landed > FAST_MAX_AGE_MS || landed < floor) continue;
+            kept.add(f);
+        }
+        kept.sort(Comparator.comparingLong(f -> f.landedMonoMs));
+        if (kept.size() > MAX_FAST_PER_FRAME) kept = new ArrayList<Fast>(kept.subList(kept.size() - MAX_FAST_PER_FRAME, kept.size()));
+        ArrayList<String[]> out = new ArrayList<String[]>();
+        for (Fast f : kept) {
+            String w = Long.toString(wall - (mono - f.landedMonoMs)), m = Long.toString(f.landedMonoMs);
+            String asked = f.askedMonoMs >= 0 ? "asked=" + f.askedMonoMs : "";
+            if (f.speed) out.add(new String[] {w, m, SPEED_KEY, Double.toString(f.first), "km/h", Integer.toString(FAST_SPEED_COMMAND), asked});
+            else {
+                out.add(new String[] {w, m, "voltage_v", Double.toString(f.first), "V", Integer.toString(FAST_POWER_COMMAND), asked});
+                out.add(new String[] {w, m, "current_a", Double.toString(f.second), "A", Integer.toString(FAST_POWER_COMMAND), asked});
+            }
+        }
+        return out;
     }
 
     public synchronized void markGap(long wallMillis, long monotonicMillis, String reason) throws IOException {
@@ -918,9 +1067,12 @@ public final class RideStore {
         if (clean.isEmpty()) throw new IllegalArgumentException("A ride needs a name");
         Accumulator ride = active != null && active.id.equals(id) ? active : read(file(id));
         if (ride == null) throw new IOException("Ride does not exist");
+        // A failed FAST write whose cut-back failed too is cut first, as the next frame's write would, so that cut can't
+        // take this RENAME with it (#1053 round 2, F03).
+        if (ride == active && fastCut >= 0) { cutTo(file(id), fastCut); fastCut = -1; tailTorn = false; }
         repairTail(file(id));
         append(file(id), row("RENAME", ride.lastWall, ride.lastMono, "", "", "", "", "", "", "", "", "", clean));
-        ride.label = clean;
+        ride.label = clean; ride.closeFast();
         forget(id);
     }
 
@@ -1216,7 +1368,14 @@ public final class RideStore {
         return snapshot.savedPreview && snapshot.summary.maximumTemperatureC != null;
     }
     /** Replay a finished journal without the preview cap or holding the recorder monitor. */
-    public List<Point> fullTrend(String id) throws IOException {
+    public List<Point> fullTrend(String id) throws IOException { return Collections.unmodifiableList(fullReplay(id).points); }
+    /**
+     * fullTrend's points with the ride's FAST samples and reading clocks, for the expanded chart (RideChartData.forRide
+     * with a Detail). A ride without FAST rows gives empty FAST lines. About 16 bytes per FAST sample and 16 per frame more
+     * than fullTrend; checkDetailMemory guards it as it guards the points.
+     */
+    public Detail fullDetail(String id) throws IOException { return new Detail(fullReplay(id)); }
+    private Accumulator fullReplay(String id) throws IOException {
         File source = file(id);
         synchronized (this) {
             if (active != null && active.id.equals(id)) throw new IOException("Ride is still recording");
@@ -1226,7 +1385,7 @@ public final class RideStore {
         if (replay == null || !replay.stopped) throw new IOException("Finished ride unavailable");
         if (!source.isFile() || source.length() != length || source.lastModified() != modified)
             throw new IOException("Ride changed while loading; try again");
-        return Collections.unmodifiableList(replay.points);
+        return replay;
     }
     private static List<Point> trendPoints(Accumulator a, int maxPoints) {
         if (a == null || maxPoints <= 0) return Collections.emptyList();
@@ -1329,12 +1488,70 @@ public final class RideStore {
         int warningCode; long warningStart, warningSeen, warningReading = Long.MIN_VALUE;
         /** The newest listed occurrence ended at a reading of another value (so a flicker may join it again). */
         boolean warningClosedByReading;
+        /**
+         * FAST rows (fast()): the last committed frame's number, clocks, elapsed time and segment; whether nothing but FAST
+         * rows came since its COMMIT; the mono of its segment's first frame and the gap count after it (nextSegmentStartMono
+         * and accept() agree on where a segment starts); a FAST voltage waiting for its current.
+         */
+        String fastFrame; boolean fastOpen;
+        long frameMono, frameElapsed, segmentStartMono, frameGaps = -1; int frameSegment;
+        long fastVoltageMono = Long.MIN_VALUE; double fastVoltageValue;
+        /** Full detail only (keepAll): each point's speed and voltage reading clocks, and the FAST lines. */
+        Longs speedReads, electricalReads; FastLine fastSpeedLine, fastVoltageLine, fastPowerLine;
         Accumulator(String id, String scooterId, String label, long wall, long mono) {
             this.id = id; this.scooterId = scooterId; this.label = label;
             startWall = lastWall = wall; lastMono = startMono = mono;
         }
         void breakAnchor() { previousPower = null; previousSpeed = null; }
-        void recover() { recovered = true; gaps++; breakAnchor(); gapBegins(); warningLost(warningSeen); }
+        void recover() { recovered = true; gaps++; breakAnchor(); gapBegins(); warningLost(warningSeen); closeFast(); }
+        void keepAll() {
+            keepAllPoints = true; speedReads = new Longs(); electricalReads = new Longs();
+            fastSpeedLine = new FastLine(); fastVoltageLine = new FastLine(); fastPowerLine = new FastLine();
+        }
+        /** A row other than FAST was written or read: no FAST row counts until the next COMMIT. */
+        void closeFast() { fastOpen = false; fastVoltageMono = Long.MIN_VALUE; }
+        /** Frame `frame`, just accepted, was committed: the FAST rows right after it may count. */
+        void committed(String frame) { fastFrame = frame; fastOpen = true; fastVoltageMono = Long.MIN_VALUE; }
+        /** The mono of the first frame of the segment a frame at mono would be in (accept()'s numbering), changing nothing. */
+        long nextSegmentStartMono(long mono) {
+            boolean starts = samples == 0 || gaps != frameGaps || mono < lastMono || mono - lastMono > MAX_INTEGRATION_INTERVAL_MS;
+            return starts ? mono : segmentStartMono;
+        }
+        /**
+         * One FAST row (see FAST_ROW). It counts only right after its own frame's COMMIT, landed (mono, equal to its sensor
+         * clock) no later than that frame, at most FAST_MAX_AGE_MS before it and not before its segment's first frame, with
+         * its own command and a value in range; a current counts with the voltage just before it of the same clocks, as one
+         * pair (power). A voltage is drawn on its own, pair or not. A row that fails is ignored on its own. Counted readings raise Max speed, peak power and max current
+         * (owner, Dec 9 2026: push-confirmed values, as riding mode's Max takes them); every other figure stays on the
+         * frames. A 2.0.9 ride whose saved summary an older build wrote (restored into it, then updated) keeps that
+         * push-only Max until its journal changes: RideSummaryStore.ANALYSIS_VERSION was deliberately not raised.
+         */
+        void fast(String frame, String key, double value, int command, long mono, long updated) {
+            if (!fastOpen || !frame.equals(fastFrame) || updated != mono) return;
+            long age = frameMono - mono;
+            if (age < 0 || age > FAST_MAX_AGE_MS || mono < segmentStartMono) return;
+            long at = frameElapsed - age;
+            int point = points.size() - 1;
+            if (SPEED_KEY.equals(key)) {
+                fastVoltageMono = Long.MIN_VALUE;
+                if (command != FAST_SPEED_COMMAND || !fastSpeed(value)) return;
+                maxSpeed = max(maxSpeed, value);
+                if (fastSpeedLine != null) fastSpeedLine.add(at, value, frameSegment, point);
+            } else if ("voltage_v".equals(key)) {
+                boolean valid = command == FAST_POWER_COMMAND && fastVoltage(value);
+                fastVoltageMono = valid ? mono : Long.MIN_VALUE;
+                fastVoltageValue = value;
+                // Drawn on its own: a voltage whose current row was cut off (a crash, full storage) still counts (#1053 round 1, F07).
+                if (valid && fastVoltageLine != null) fastVoltageLine.add(at, value, frameSegment, point);
+            } else if ("current_a".equals(key)) {
+                boolean paired = command == FAST_POWER_COMMAND && fastCurrent(value) && fastVoltageMono == mono;
+                fastVoltageMono = Long.MIN_VALUE;
+                if (!paired) return;
+                double power = fastVoltageValue * value;
+                peakPower = max(peakPower, Math.abs(power)); maxCurrent = max(maxCurrent, Math.abs(value));
+                if (fastPowerLine != null) fastPowerLine.add(at, power, frameSegment, point);
+            } else fastVoltageMono = Long.MIN_VALUE;
+        }
         long advance(long wall, long mono) {
             long dt = mono >= lastMono ? mono - lastMono : 0;
             if (mono < lastMono) { clockDiscontinuities++; gaps++; breakAnchor(); gapBegins(); warningLost(warningSeen); }
@@ -1343,7 +1560,7 @@ public final class RideStore {
             elapsed += dt; lastWall = wall; lastMono = mono; return dt;
         }
         void gap(long wall, long mono) {
-            advance(wall, mono); gaps++; breakAnchor(); gapBegins();
+            advance(wall, mono); gaps++; breakAnchor(); gapBegins(); closeFast();
             // Volt can't see past a link gap: a code showing then lasted until the gap, at most a reading's age past its last one.
             warningLost(Math.max(warningSeen, Math.min(wall, warningSeen + MAX_SENSOR_AGE_MS)));
         }
@@ -1383,8 +1600,8 @@ public final class RideStore {
             if (warningCode != 0 && all.size() < MAX_WARNING_CODES) all.add(new WarningCode(warningCode, warningStart, warningSeen - warningStart, true));
             return Collections.unmodifiableList(all);
         }
-        void heartbeat(long wall, long mono) { advance(wall, mono); breakAnchor(); }
-        void stop(long wall, long mono) { advance(wall, mono); stopped = true; breakAnchor(); }
+        void heartbeat(long wall, long mono) { advance(wall, mono); breakAnchor(); closeFast(); }
+        void stop(long wall, long mono) { advance(wall, mono); stopped = true; breakAnchor(); closeFast(); }
         void accept(long wall, long mono, Map<String, Sample> m) {
             long previousMono = lastMono;
             long dt = advance(wall, mono);
@@ -1485,6 +1702,14 @@ public final class RideStore {
             if (moved) { motionWall = wall; motionElapsed = elapsed; motionGaps = gaps; speedAtMotion = lastSpeedMeasured; skippedAtMotion = speedSkipped; }
             Point point = new Point(wall, mono, elapsed, (int)Math.min(Integer.MAX_VALUE, gaps), voltage, power, speed, soc, odo, chargingState, speedMs,
                     temperature);
+            // FAST rows after this frame map onto its clocks (fast()); a new segment starts where accept() numbers one.
+            closeFast();
+            if (frameGaps < 0 || gaps != frameGaps) segmentStartMono = mono;
+            frameGaps = gaps; frameMono = mono; frameElapsed = elapsed; frameSegment = point.segment;
+            if (keepAllPoints) {
+                speedReads.add(speed != null ? m.get(SPEED_KEY).updatedMonoMs : Long.MIN_VALUE);
+                electricalReads.add(voltage != null ? vs.updatedMonoMs : Long.MIN_VALUE);
+            }
             lastPoint = point;
             if (rangeInspector != null) rangeInspector.accept(point);
             if (keepAllPoints) points.add(point);
@@ -1688,13 +1913,28 @@ public final class RideStore {
             while ((r = csvRecord(reader)) != null) {
                 if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Ride loading canceled");
                 if (keepAll) checkDetailMemory();
+                boolean fastRow = r.size() == 15 && "1".equals(r.get(0)) && FAST_ROW.equals(r.get(1));
+                // Anything but a FAST row closes the FAST rows after a COMMIT (Accumulator.fast).
+                if (a != null && !fastRow) a.closeFast();
                 if (r.size() != 15 || !"1".equals(r.get(0))) { pending = null; continue; }
+                if (fastRow) {
+                    // Placement first, then its own parse: a FAST row never touches a frame (pending stays, as older
+                    // readers leave it for an event they don't know), and one that doesn't parse is ignored on its own
+                    // (#1053 round 1, F08). Only one right after a COMMIT (fastOpen) can count.
+                    if (a != null && !a.stopped && a.fastOpen) {
+                        try {
+                            if (r.get(7).length() > 0 && r.get(11).length() > 0)
+                                a.fast(r.get(5), r.get(6), Double.parseDouble(r.get(7)), Integer.parseInt(r.get(10)), Long.parseLong(r.get(4)), Long.parseLong(r.get(11)));
+                        } catch (NumberFormatException ignored) { }
+                    }
+                    continue;
+                }
                 String event = r.get(1);
                 try {
                     long wall = Long.parseLong(r.get(3)), mono = Long.parseLong(r.get(4));
                     if (a == null && acceptedStartRecord(r)) {
                         a = new Accumulator(id, r.get(6), r.get(8), wall, mono);
-                        a.keepAllPoints = keepAll;
+                        if (keepAll) a.keepAll();
                         a.rangeInspector = inspector;
                         a.direction = direction(r.get(13));
                     } else if (a != null && "RENAME".equals(event)) {
@@ -1713,6 +1953,7 @@ public final class RideStore {
                                 && (expectedSensors < 0 || expectedSensors == pending.size())
                                 && (r.get(7).length() == 0 || Integer.parseInt(r.get(7)) == pending.size())) {
                             a.accept(wall, mono, pending); pending = null;
+                            a.committed(r.get(5));
                         } else if ("GAP".equals(event)) { a.gap(wall, mono); pending = null; }
                         else if ("HEARTBEAT".equals(event)) { a.heartbeat(wall, mono); pending = null; }
                         else if ("RECOVER".equals(event)) { a.recover(); pending = null; }
@@ -1960,6 +2201,9 @@ public final class RideStore {
             List<String> row;
             while ((row = csvRecord(reader)) != null) {
                 if (row.size() != 15) continue;
+                // A FAST row inside a frame (never written by Volt) is dropped, and the frame kept, as a replay ignores it
+                // and keeps the frame (#1053 round 2, F04). Other rows Volt doesn't know still end the frame.
+                if (pending != null && "1".equals(row.get(0)) && FAST_ROW.equals(row.get(1))) continue;
                 if ("BEGIN".equals(row.get(1))) { pending = new ArrayList<List<String>>(); pending.add(row); }
                 else if ("SENSOR".equals(row.get(1))) { if (pending != null && pending.size() <= MAX_METRICS) pending.add(row); }
                 else if ("COMMIT".equals(row.get(1))) {
@@ -1977,6 +2221,18 @@ public final class RideStore {
      * half a frame: the next write repairs it first (the iPhone repairs at the stop: RideRecorder.repairBeforeStop).
      */
     private boolean tailTorn;
+    /**
+     * Where a failed FAST write's torn rows start (the end of their frame's COMMIT), when cutting them off right away
+     * failed too; -1 otherwise. The next write cuts there instead of repairing, so no FAST row of that write survives
+     * (sample() never counted them).
+     */
+    private long fastCut = -1;
+    /** Test-only: how many of the next cuts fail (0, as always in the app: none). */
+    static volatile int cutFailuresForTests = 0;
+    private static void cutTo(File journal, long length) throws IOException {
+        if (cutFailuresForTests > 0) { cutFailuresForTests--; throw new IOException("EIO"); } // Test-only (cutFailuresForTests).
+        try (java.io.RandomAccessFile out = new java.io.RandomAccessFile(journal, "rw")) { if (out.length() > length) out.setLength(length); }
+    }
     private void appendActive(String text) throws IOException { appendActive(text, false); }
     /**
      * Appends to the recording's journal. After a failed write ({@link #tailTorn}), or with checkTail (the stop) when the
@@ -1985,7 +2241,10 @@ public final class RideStore {
      */
     private void appendActive(String text, boolean checkTail) throws IOException {
         File journal = file(active.id);
+        // Any row written closes the FAST rows after the last COMMIT; sample() opens them again after its frame.
+        active.closeFast();
         try {
+            if (fastCut >= 0 && journal.isFile()) { cutTo(journal, fastCut); fastCut = -1; tailTorn = false; }
             if (journal.isFile() && (tailTorn || checkTail && !endsWithNewline(journal))) endTornTail(journal);
             append(journal, text);
             tailTorn = false;
@@ -2045,7 +2304,25 @@ public final class RideStore {
         if (file.exists()) throw new IOException("Ride ID already exists");
         write(file, text, false);
     }
-    private static void append(File file, String text) throws IOException { write(file, text, true); }
+    /**
+     * Test-only: the bytes appends may still write (negative, as always in the app: no limit). An append that needs more
+     * writes what fits and fails, as a write storage fills partway through would, and every append after it fails until
+     * a test frees room again.
+     */
+    static volatile long appendRoomForTests = -1;
+    private static void append(File file, String text) throws IOException {
+        long room = appendRoomForTests;
+        if (room >= 0) {
+            byte[] bytes = text.getBytes("UTF-8");
+            if (bytes.length > room) {
+                appendRoomForTests = 0;
+                try (FileOutputStream stream = new FileOutputStream(file, true)) { stream.write(bytes, 0, (int) room); }
+                throw new IOException("ENOSPC"); // Test-only (appendRoomForTests).
+            }
+            appendRoomForTests = room - bytes.length;
+        }
+        write(file, text, true);
+    }
     private static void write(File file, String text, boolean append) throws IOException {
         FileOutputStream stream = new FileOutputStream(file, append);
         try { stream.write(text.getBytes("UTF-8")); stream.flush(); }
