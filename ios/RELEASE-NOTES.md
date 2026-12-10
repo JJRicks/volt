@@ -23,6 +23,10 @@ and the map area).
 - **Your scooter.** Live readings, lock and unlock, and the settings your model offers, the same as Volt for Android.
 - **Rides.** Record rides with the scooter's readings, and optionally the phone's GPS route and the barometer's
   climbs. See each ride on a graph, and on a map when the ride recorded a GPS route, and export it.
+- **Faster readings in rides.** With **Faster live readings** on (Experimental controls), a recording keeps the
+  scooter's faster speed and power readings, each once the scooter's next update confirms it, with riding mode open or
+  closed, on scooters already showing them. The expanded ride graph draws them, and a ride's Max speed and peaks can
+  come from them. Rides recorded by Volt for Android 2.0.9 read the same way; older rides read as before.
 - **Charging.** Time-to-full estimates, charge alerts, charge recordings, and Live charging on the Lock Screen and in
   the Dynamic Island.
 - **Widgets.** Battery, charging and lock on the home screen.
