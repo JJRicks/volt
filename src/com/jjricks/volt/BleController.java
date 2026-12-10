@@ -850,6 +850,17 @@ public final class BleController {
      * Faster live power (FastPowerReads): this link's extra 0x72 reads between the 0x71 ones, the one it has queued but not
      * yet sent (pump() sends or drops it) or null, and whether the battery poll's own 0x72 joined it in the queue (send()).
      */
+    /**
+     * Faster readings in ride recordings (2.0.9; FastRecording, RideStore.FAST_ROW): the shown samples a recording keeps once
+     * the next push confirms them. Offered only while a ride records (recording) on a link whose reads are showing; the
+     * service's tick drains them (fastRecordingDrain). The reads also run with riding mode closed while a ride records, only
+     * for readings already showing (owner, Dec 9 2026, Q1): the automatic check stays riding-mode-only (fastRecordingTick).
+     */
+    private final FastRecording fastRecording=new FastRecording();
+    /** When the service's ride tick last called fastRecordingTick (-1 none): a ride recording, not a charge recording or a hold. */
+    private long fastRideTickMs=-1;
+    private boolean fastRideRecording(){long t=now();return fastRideTickMs>=0&&t>=fastRideTickMs&&t-fastRideTickMs<=FAST_RIDE_TICK_MS;}
+    private static final long FAST_RIDE_TICK_MS=2500;
     private final FastPowerReads fastPower=new FastPowerReads();private byte[] fastPowerQueued;private boolean fastPowerShared;
     /** Whether 0x71 went last (they alternate). The battery poll's own 0x72 out or waiting is FastPowerReads' (other()). */
     private boolean fastSpeedLast;
@@ -923,6 +934,38 @@ public final class BleController {
      * FastSpeedReads.SHOWN_HOLD_MS, and stop on their own once none has.
      */
     public void liveSpeedShown(){if(simulating())return;fastReads.shown(now());fastPower.shown(now());if(fastLoop.start(fastEnabled()))handler.post(fastTickRun);}
+    /**
+     * The service's recording tick (each second while a ride records): the reads that are showing on this link (never a
+     * scooter being checked: its showing() is false) count as shown, so they keep running with riding mode closed or the
+     * screen off, and stop within SHOWN_HOLD_MS once the recording ends. Never in a simulation.
+     */
+    public void fastRecordingTick(){
+        if(simulating())return;
+        long t=now();fastRideTickMs=t;
+        if(!fastEnabled()||state!=State.READY)return;
+        fastLink();fastReads.layout(fastSpeedLayout());fastPower.supported(fastPowerSupported());
+        boolean any=false;
+        if(fastReads.supported()&&fastReads.showing()&&fastReads.stop()==FastSpeedReads.Stop.NONE){fastReads.shown(t);any=true;}
+        if(fastPower.supported()&&fastPower.showing()&&fastPower.stop()==FastSpeedReads.Stop.NONE){fastPower.shown(t);any=true;}
+        if(any&&fastLoop.start(true))handler.post(fastTickRun);
+    }
+    /**
+     * The confirmed fast samples for the frame at mono (RideStore.sample). A reading whose use stopped on this link, that
+     * isn't showing (a scooter being checked, or a watch strike), or the switch off, drops what it held and records nothing
+     * more until the next link. Empty in a simulation (the simulator never runs the fast loop).
+     */
+    public List<RideStore.Fast> fastRecordingDrain(long mono){
+        if(simulating())return Collections.emptyList();
+        boolean on=fastEnabled();
+        if(!on||fastReads.stop()!=FastSpeedReads.Stop.NONE||!fastReads.showing())fastRecording.close(true);
+        if(!on||fastPower.stop()!=FastSpeedReads.Stop.NONE||!fastPower.showing())fastRecording.close(false);
+        fastRecording.expire(now());
+        return fastRecording.drain(mono);
+    }
+    /** Drops every fast sample held for the recording (ride start and stop, a gap or heartbeat tick, a profile change). */
+    public void fastRecordingClear(){fastRecording.clear();}
+    /** The ride ended: no more offers, and the reads riding mode doesn't hold stop within SHOWN_HOLD_MS. */
+    public void fastRecordingEnded(){fastRideTickMs=-1;fastRecording.clear();}
     /** The newest 0x71 speed accepted for showing (km/h) and when (elapsed ms), or null / -1. Never a recording's input. */
     public Double fastSpeedKmh(){return fastGeneration==generation&&state==State.READY?fastReads.sampleKmh():null;}
     public long fastSpeedMs(){return fastGeneration==generation&&state==State.READY?fastReads.sampleMs():-1;}
@@ -940,7 +983,7 @@ public final class BleController {
     private boolean fastWriteBusy(){return mutation!=null||pinReadPending||testing()||discovering;}
     /** The link the extra reads run on: ready, signed in and allowed to work. */
     private boolean fastReady(){return !simulating()&&state==State.READY&&authenticated&&gatt!=null&&workAllowed();}
-    private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastCheckEnd();fastGeneration=generation;fastReads.reset(fastSpeedLayout());fastPower.reset(fastPowerSupported());fastLoggedReads=fastLoggedMisses=0;}
+    private void fastLink(){if(fastGeneration==generation)return;fastSummary(true);fastCheckEnd();fastGeneration=generation;fastRecording.open();fastReads.reset(fastSpeedLayout());fastPower.reset(fastPowerSupported());fastLoggedReads=fastLoggedMisses=0;}
     /**
      * The speed layout again, from the model known now, on this link's reads: when the model becomes known (remember(),
      * READY) and at a 0x71 reply that finds none. fastLink() can run at the radio before the scooter is identified, and with
@@ -965,7 +1008,7 @@ public final class BleController {
         if(fastQueued!=null&&!queued(fastQueued))fastQueued=null;
         if(fastPowerQueued!=null&&!queued(fastPowerQueued))fastPowerQueued=null;
         boolean ready=fastReady();
-        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible,t),powerWanted=fastPower.wanted(fastEnabled(),ready,visible,t);
+        boolean wanted=fastReads.wanted(fastEnabled(),ready,visible||fastRideRecording()&&fastReads.showing(),t),powerWanted=fastPower.wanted(fastEnabled(),ready,visible||fastRideRecording()&&fastPower.showing(),t);
         if(!fastLoop.keep(wanted||powerWanted,fastReads.outstanding()||fastPower.outstanding(),fastQueued!=null||fastPowerQueued!=null)){fastSummary(true);return;}
         // Queued, it counts as asked only when pump() sends it (its answer is due from then); a read the queue already held
         // (send()'s duplicate check) or refused is no read of ours.
@@ -1009,7 +1052,7 @@ public final class BleController {
         if((cmd==0x91||cmd==0x92)&&f.error()==0&&f.data.length>=(cmd==0x91?4:5)){
             double kmh=cmd==0x91?(f.data[3]&255):((f.data[3]&255)|(f.data[4]&255)<<8)/10.0;
             long drops=fastReads.disagreements();FastSpeedReads.Stop before=fastReads.stop();
-            fastReads.pushed(kmh,now());if(check!=null)check.speedReport(kmh,now());
+            fastReads.pushed(kmh,now());fastRecording.speedPush(kmh,now());if(check!=null)check.speedReport(kmh,now());
             // A push that drops the chain (it disagreed with the answers) is one answer that didn't agree (judged like one,
             // between two steady reports); a stop it raises reaches the check as one raised by an answer does.
             if(check!=null&&fastReads.disagreements()!=drops)check.speedDisagreed(now(),now());
@@ -1019,8 +1062,11 @@ public final class BleController {
         // newer read's place), and one nobody here asked for still gives moving evidence (iPhone port's review of #1019, r2 F14).
         if(cmd==FastSpeedReads.CMD){
             if(!fastReads.supported())fastSpeedModel();
-            FastSpeedReads.Stop before=fastReads.stop();long drops=fastReads.disagreements();
+            FastSpeedReads.Stop before=fastReads.stop();long drops=fastReads.disagreements();long shownBefore=fastReads.sampleMs();
             fastReads.answered(f.error(),f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0],now());
+            // A new shown speed waits for the next push in the recording (FastRecording).
+            Double shownKmh=fastReads.sampleKmh();
+            if(fastRideRecording()&&shownKmh!=null&&fastReads.sampleMs()!=shownBefore)fastRecording.offerSpeed(shownKmh,fastReads.answerAskedMs(),fastReads.sampleMs());
             // The check judges each unwrapped answer (shown or not) against the reports either side of it when it was asked
             // after the first and landed before the second; a dropped chain is one that didn't agree, and a stop is evidence.
             // Every answer's byte, sure of its band or not: one under walking pace ends the descent's moving segment.
@@ -1038,7 +1084,7 @@ public final class BleController {
             FastPowerReads.Sample p=FastPowerReads.push(Arrays.copyOfRange(f.data,1,f.data.length),telemetry.currentSignState());
             if(p!=null){
                 FastSpeedReads.Stop before=fastPower.stop();
-                fastPower.pushed(p.volts,p.amps,now());if(check!=null)check.powerReport(p.volts,p.amps,now());
+                fastPower.pushed(p.volts,p.amps,now());fastRecording.powerPush(p.volts,p.amps,now());if(check!=null)check.powerReport(p.volts,p.amps,now());
                 // A push can stop the reads (a held answer it disagrees with): the check hears it as from an answer.
                 if(before!=fastPower.stop()){if(check!=null)check.powerStop(FastVerify.Link.why(fastPower.stop()));fastSummary(true);}
             }
@@ -1050,7 +1096,9 @@ public final class BleController {
             FastPowerReads.Reply power=fastPower.reply(now());
             boolean feed=power!=FastPowerReads.Reply.OWN;FastSpeedReads.Stop before=fastPower.stop();
             byte[] payload=f.data.length>0?Arrays.copyOfRange(f.data,1,f.data.length):new byte[0];
+            long powerShownBefore=fastPower.sampleMs();
             fastPower.answered(f.error(),payload,telemetry.currentSignState(),now());
+            if(fastRideRecording()&&fastPower.sampleMs()>=0&&fastPower.sampleMs()!=powerShownBefore)fastRecording.offerPower(fastPower.sampleVolts(),fastPower.sampleAmps(),fastPower.sampleAskedMs(),fastPower.sampleMs());
             // The check judges every answer of the layout's length (FastPowerReads shows only those near the push); a stop is
             // its evidence too.
             if(check!=null&&(power==FastPowerReads.Reply.OWN||power==FastPowerReads.Reply.SHARED)&&before==FastSpeedReads.Stop.NONE&&f.error()==0&&payload.length==FastPowerReads.LENGTH){

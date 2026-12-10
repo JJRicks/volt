@@ -2956,7 +2956,7 @@ public final class ScooterService extends Service {
     /** Starts the recording: startRide and auto-record both come through here, the caller having done every check. */
     private void beginRide(String label)throws IOException{rides.setCurrentDirection(RideStore.CurrentDirection.POSITIVE_IS_DRAW);
             rideStartMono=SystemClock.elapsedRealtime();
-            rides.start(profiles.active().id,label,System.currentTimeMillis(),rideStartMono,TimeZone.getDefault().getID());invalidateCapacityEstimate();recordingError=null;gapMarked=false;samples=0;rideAutoStop=null;cancelAutoStopNotice();applyWorkPolicy(false);}
+            rides.start(profiles.active().id,label,System.currentTimeMillis(),rideStartMono,TimeZone.getDefault().getID());ble.fastRecordingClear();invalidateCapacityEstimate();recordingError=null;gapMarked=false;samples=0;rideAutoStop=null;cancelAutoStopNotice();applyWorkPolicy(false);}
 
     public void stopRide(){stopRide("");}
     /**
@@ -3033,6 +3033,8 @@ public final class ScooterService extends Service {
         // rides.stop clears the active id: keep it for the automatic copy.
         String stopping=rides.activeId();RideStore.Summary stopped;
         // Too short to keep (RideStore.kept: under 0.01 mi or 20 s), whatever ended it: removed at once, no summary row.
+        // Faster readings confirmed but not yet written (at most the last second) are dropped, never written after STOP.
+        ble.fastRecordingEnded();
         try{stopped=rides.stop(System.currentTimeMillis(),SystemClock.elapsedRealtime(),reason,RideStore.discardsShort(),()->phoneSavedKm(stopping),id->pendingPhoneDiscard(id,true));invalidateCapacityEstimate();recordingError=null;}catch(IOException e){
             recordingPause = RecordingFit.Pause.SAVE_FAILED;
             recordingError =
@@ -3487,6 +3489,8 @@ public final class ScooterService extends Service {
                                     // No link, or one to a scooter switched off or not pushing yet (Link.recordsReadings):
                                     // its answered polls are not ride readings, so the saved end and duration stop here.
                                     boolean linked = ble.connected();
+                                    // No faster reading maps across a gap (RideStore.FAST_ROW).
+                                    ble.fastRecordingClear();
                                     if (!gapMarked) {
                                         // A switch-off only with the off verdict; a reconnect's first-push wait continues the drop's gap.
                                         rides.markGap(wall, mono, ble.scooterOff() ? "Scooter switched off" : "Bluetooth disconnected");
@@ -3508,7 +3512,10 @@ public final class ScooterService extends Service {
                                                         "",
                                                         m.sourceCmd,
                                                         m.updatedMs));
-                                    rides.sample(wall, mono, values);
+                                    // With the faster readings the next push confirmed (FastRecording), after the frame.
+                                    rides.sample(wall, mono, values, ble.fastRecordingDrain(mono));
+                                    // Showing faster reads keep running while the ride records, riding mode open or not (Q1).
+                                    ble.fastRecordingTick();
                                     if (++samples % 2 == 0) ble.refresh(false);
                                 }
                             }

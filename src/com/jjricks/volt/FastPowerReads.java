@@ -109,6 +109,8 @@ final class FastPowerReads {
         sampleW = Double.NaN; sampleMs = -1; clearHeld();
     }
     boolean supported() { return supported; }
+    /** Showing (sampleW() offered) rather than checking. */
+    boolean showing() { return show; }
     /** Showing (PERIOD_MS, sampleW() offered) or checking (FastVerify.VERIFY_PERIOD_MS, nothing shown). */
     void showing(boolean show) { this.show = show; periodMs = show ? PERIOD_MS : Math.max(PERIOD_MS, FastVerify.VERIFY_PERIOD_MS); }
 
