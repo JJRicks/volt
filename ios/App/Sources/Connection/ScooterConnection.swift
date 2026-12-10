@@ -1332,8 +1332,10 @@ final class ScooterConnection: ObservableObject, SessionDelegate, TransportEvent
     }
 
     /// The lock note Home shows (Home's queue's, else the bar's: DashboardState.lockBar) and the app's message count when
-    /// it appeared (lockNoteSaid); nil with none.
+    /// it appeared (lockNoteSaid); nil with none, and nil while Home's queue holds a tap (Home's bar shows no note then:
+    /// LockBar.holding; #1066 F01).
     var homeShownLockNote: (words: String, saidAt: Int)? {
+        if homeLockQueue.waiting { return nil }
         if let homeLockNote { return (homeLockNote, lockNoteSaid.home) }
         return controls.lock.note.map { ($0, lockNoteSaid.controls) }
     }

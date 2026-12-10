@@ -44,4 +44,34 @@
     <string name="riding_brightness_dimmer">Réduire la luminosité</string>
     <!-- src:f545fe26af9b3e1921b23052e0c714704de9dd52 -->
     <string name="riding_brightness_brighter">Augmenter la luminosité</string>
+    <!-- src:a5823b7f443f9f4f963837d342bd82759b62233c -->
+    <string name="riding_brightness_label">Luminosité</string>
+    <!-- src:6ce9eedc1751bc77318b2bd5c070b83deb0f22a1 -->
+    <string name="riding_volume_keys">Boutons de volume</string>
+    <!-- src:0b43d3cb60ef5830e5252376a1b7e17d7a645eb4 -->
+    <string name="riding_volume_keys_normal">Normaux</string>
+    <!-- src:1b8b58892736332028406962379b7d7ea0b3951a -->
+    <string name="riding_volume_keys_ignored">Ignorés</string>
+    <!-- src:ff6250cba8be1501fbfa6b8f507761dd7f1b4dd4 -->
+    <string name="riding_volume_keys_note">Certains supports de téléphone appuient par accident sur un bouton de volume. Avec « Ignorés », les boutons ne changent plus le volume tant que le mode en route est ouvert, et le mode en route affiche à la place un curseur de volume. Partout ailleurs, et écran éteint, les boutons fonctionnent normalement.</string>
+    <!-- src:caea7e83ed3ad8e36236a8fbe532819f12d5db10 -->
+    <string name="riding_volume">Volume</string>
+    <!-- src:eae3519331ca9ce6a66a27e53f89379bc6f9325d -->
+    <string name="riding_volume_short">Vol.</string>
+    <!-- src:a67b97e0037c284c675c93aaf014df8ee70c8e96 -->
+    <string name="riding_volume_down">Baisser le volume</string>
+    <!-- src:34404b4a9e2680874251d277bd1c733e8d13b6df -->
+    <string name="riding_volume_up">Augmenter le volume</string>
+    <!-- src:22c279abb55da2092af3af575db222cef4b0a0b8 -->
+    <string name="riding_volume_slider">Volume des contenus multimédias</string>
+    <!-- src:d9a4e76888e13b06f56246f9e51282456d85889f -->
+    <string name="riding_volume_offer_title">Votre support de téléphone appuie-t-il sur un bouton de volume ?</string>
+    <!-- src:b844a028acf1ba0f925f99bb4eced17db4491c11 -->
+    <string name="riding_volume_offer_body">Un bouton de volume est resté enfoncé pendant un moment. Les supports de téléphone appuient souvent sur un bouton par accident, ce qui peut rendre la musique très forte.</string>
+    <!-- src:44179e8e1bea4c111e3bccd082a309ffe9e8d286 -->
+    <string name="riding_volume_offer_ignore_body">Volt peut ignorer les boutons de volume tant que le mode en route est ouvert et remettre le volume à son niveau précédent. Un curseur de volume s’affiche alors en bas de l’écran. Vous pouvez modifier ce choix dans les réglages du mode en route.</string>
+    <!-- src:b8d83805cd10608a895343ac6834f916c82d3182 -->
+    <string name="riding_volume_offer_ignore">Ignorer les boutons de volume</string>
+    <!-- src:2a150280ca4c39fe8d8bd64229b835162d34cd9b -->
+    <string name="riding_volume_offer_not_now">Pas maintenant</string>
 </resources>

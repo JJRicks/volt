@@ -1,4 +1,5 @@
-// The full chart's data (RidesScreen.loadFull): every kept point of the finished ride (RideStore.fullTrend), built as
+// The full chart's data (RidesScreen.loadFull): every kept point of the finished ride (RideStore.fullDetail, with its
+// FAST samples merged into Power, Wheel speed and Voltage: RideChartData+Fast.swift), built as
 // the full chart builds it (RidesScreen.java:1379, RideChartData.forRide with the ride's summary): regen inferred over
 // the whole ride on an unsigned one, then GPS accuracy, Battery temperature (#969, from the replay's own points) and the
 // distance line. The journal's
@@ -27,8 +28,9 @@ extension RideController {
                 var series: [RideChartData.Series]?
                 let hasPhone = FileManager.default.fileExists(atPath: phone.path)
                 let track: PhoneTrack? = hasPhone ? try? PhoneTrack.load(id: id, raw: phone, cancelled: { load.cancelled }) : nil
-                if let source, let points = try? RideLibrary.fullTrend(source, id: id) {
-                    series = RideChartData.forRide(points, phone: track, miles: miles, fullDetail: true, inferRegen: inferRegen, ride: ride,
+                // With the ride's FAST samples (2.0.9): Power, Wheel speed and Voltage draw them; other lines as before.
+                if let source, let detail = try? RideLibrary.fullDetail(source, id: id) {
+                    series = RideChartData.forRide(detail: detail, phone: track, miles: miles, inferRegen: inferRegen, ride: ride,
                                                    temperatureUnit: temperatureUnit)
                 }
                 let leftOut = hasPhone && track == nil

@@ -28,6 +28,7 @@ public final class LockWaitLookTest {
         homeHeldShownInRidingMode();
         automaticWrite();
         oneTapOneCommand();
+        talkBackHint();
         if (args.length > 0) source(args[0], args.length > 1 ? args[1] : null);
         System.out.println("LockWaitLookTest: " + checks + " checks passed");
     }
@@ -186,6 +187,56 @@ public final class LockWaitLookTest {
     }
 
     /**
+     * TalkBack's hint follows the queue (the waiting-state hint, #1065 builder note): an unsent tap toward the other side
+     * offers Cancel, and a tap back does take it back; a sent one offers nothing, and a tap then changes nothing; with no
+     * tap waiting (settled, or a lock write with no tap here) the usual offer. Every row of the table, then played through.
+     */
+    private static void talkBackHint() {
+        Boolean[] sides = {Boolean.TRUE, Boolean.FALSE, null};
+        for (Boolean confirmed : sides)
+            for (Boolean asked : sides)
+                for (boolean waiting : new boolean[] {true, false})
+                    for (boolean sent : new boolean[] {true, false})
+                        for (boolean enabled : new boolean[] {true, false}) {
+                            LockWaitLook.Hint hint = LockWaitLook.hint(confirmed, enabled, waiting, asked, sent);
+                            boolean toOther = confirmed != null && asked != null && !asked.equals(confirmed);
+                            LockWaitLook.Hint expected = enabled && waiting && toOther ? (sent ? LockWaitLook.Hint.SENT : LockWaitLook.Hint.CANCEL) : LockWaitLook.Hint.CHANGE;
+                            require(hint == expected, "hint: confirmed " + confirmed + ", asked " + asked + ", waiting " + waiting + ", sent " + sent + ", enabled " + enabled + " gave " + hint);
+                            if (!enabled) require(hint != LockWaitLook.Hint.CANCEL, "a disabled switch never offers Cancel");
+                        }
+        Scooter held = new Scooter(false);
+        held.gate = LockTapQueue.Gate.WAIT;
+        require(hintOf(held) == LockWaitLook.Hint.CHANGE, "settled: the usual offer");
+        held.tap(true, 0); held.pump(0);
+        require(hintOf(held) == LockWaitLook.Hint.CANCEL, "held behind a post-connect write: cancel");
+        require(held.tap(false, 100), "the double-tap the hint offers is taken");
+        held.pump(100);
+        require(!held.q.waiting() && held.sends == 0 && hintOf(held) == LockWaitLook.Hint.CHANGE, "cancelled: nothing sent, the usual offer");
+        Scooter sent = new Scooter(true);
+        sent.tap(false, 0);
+        require(hintOf(sent) == LockWaitLook.Hint.CANCEL, "before the first look: cancel");
+        sent.pump(0);
+        require(sent.sends == 1 && hintOf(sent) == LockWaitLook.Hint.SENT, "sent: waiting for the scooter");
+        require(!sent.tap(true, 100) && sent.q.waiting(), "a tap once sent changes nothing, as the hint says");
+        sent.readback(false); sent.pump(200);
+        require(hintOf(sent) == LockWaitLook.Hint.CHANGE, "confirmed: the usual offer");
+        Scooter riding = new Scooter(false);
+        riding.stoppedOnly = true; riding.still = false;
+        riding.tap(true, 0); riding.pump(0);
+        require(hintOf(riding) == LockWaitLook.Hint.CANCEL, "riding, held for a stop: cancel");
+        require(LockWaitLook.hint(riding.confirmed, false, riding.waiting(), riding.q.target(), riding.q.isSent()) == LockWaitLook.Hint.CHANGE,
+                "held, but the switch is disabled (Widgets edit mode): no cancel offered");
+        Scooter automatic = new Scooter(true);
+        automatic.lockWrite = true;
+        require(automatic.waiting() && hintOf(automatic) == LockWaitLook.Hint.CHANGE, "a lock write with no tap here: the usual offer");
+        Scooter dropped = new Scooter(true);
+        dropped.tap(false, 0); dropped.drop();
+        require(hintOf(dropped) == LockWaitLook.Hint.CHANGE, "not ready: nothing waits, so no cancel");
+    }
+
+    private static LockWaitLook.Hint hintOf(Scooter s) { return LockWaitLook.hint(s.confirmed, true, s.waiting(), s.q.target(), s.q.isSent()); }
+
+    /**
      * The source: LockControl's look reads the queue and never steps it, the waiting flag is set just before update, and
      * LockWaitLook never names the queue.
      */
@@ -203,6 +254,7 @@ public final class LockWaitLookTest {
         require(control.contains("Boolean look=LockWaitLook.colours(this.value,value,waiting);")
                 && control.contains("LockWaitLook.Word state=LockWaitLook.compactWord(this.value,waiting);")
                 && control.contains("LockWaitLook.spoken(locked,saved,waiting)"), "LockControl draws and says the look");
+        require(control.contains("LockWaitLook.hint(locked,enabled,waiting,lockQueue.target(),lockQueue.isSent())"), "LockControl's hint follows the queue and the switch's enabled state");
         if (lookPath != null) {
             String look = new String(Files.readAllBytes(Paths.get(lookPath)), StandardCharsets.UTF_8);
             require(!look.contains("LockTapQueue q") && !look.contains("lockQueue") && !look.contains(".step(") && !look.contains(".sent("), "LockWaitLook takes values, never the queue");

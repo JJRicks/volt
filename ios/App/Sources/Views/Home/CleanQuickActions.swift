@@ -102,7 +102,7 @@ private struct RoundAction: View {
                 VoltLineIcon(key: CleanQuickActions.glyph(item), size: 22,
                              fallback: CleanQuickActions.symbol(item.entry.icon, open: item.state?.open == true))
                     .foregroundStyle(on ? Color.white : unknown ? VoltPalette.muted : VoltPalette.text)
-                if item.pending { ProgressView().scaleEffect(1.4).tint(VoltPalette.accentText) }
+                if item.pending { ProgressView().scaleEffect(1.4).tint(CleanQuickActions.spinnerTint(on: on)) }
             }
             .frame(width: circle, height: circle)
             if let text = name.text {
@@ -138,6 +138,10 @@ extension CleanQuickActions {
     /// 12 pt corners, no shrink (parity A16).
     static var pressTint: Color { VoltPress.discTint }
     static let pressShape = VoltPressShape.rounded(12)
+
+    /// A pending action's spinner: white on an on-state circle (the accent fill, which the accent text colour matches in
+    /// the light theme, so it vanished there: #1066 F03), as the glyph is; the accent text colour on every other circle.
+    static func spinnerTint(on: Bool) -> Color { on ? .white : VoltPalette.accentText }
 
     /// The line glyph a round action draws: the lock open while unlocked, Cruise's speedometer with the max marker.
     static func glyph(_ item: CleanQuickItem) -> String {

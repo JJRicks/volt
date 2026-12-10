@@ -269,6 +269,8 @@ fi
 # Faster readings in ride recordings (2.0.9: RideStore's FAST rows, the expanded chart's merge). RideStoreFastTest reads the
 # Everything export with RideExportEverythingTest's reader (tests/l10n/ride-export-everything.sources).
 if navee_l10n_active; then sources+=("$TEST_DIR/RideStoreFastTest.java" "$TEST_DIR/FastRideFixture.java" "$TEST_DIR/RideChartDataFastTest.java" "$APP_DIR/src/com/jjricks/volt/FastRecording.java" "$TEST_DIR/FastRecordingTest.java" "$TEST_DIR/FastRecordingReplayTest.java"); fi
+# The iPhone's FAST-row cases (ParityExportRideFast) run FastRecording itself.
+sources+=("$APP_DIR/src/com/jjricks/volt/FastRecording.java")
 # A list may name a source the lines above already compile; javac rejects a file given twice.
 unique_sources=(); seen_sources=$'\n'
 for source in "${sources[@]}"; do

@@ -108,6 +108,12 @@ final class RideController: ObservableObject {
     var chargeGate: (() -> String?)?
     /// Release this scooter waits for the scooter's reply (AppModel+Release): no ride starts, automatic ones included.
     var releaseWaiting: () -> Bool = { false }
+    /// Faster readings in ride recordings (2.0.9; Session.fastRecording*, AppModel gives them): the link's confirmed fast
+    /// samples for the frame at a mono time, dropping what it holds (a gap or heartbeat tick), and the tick that keeps the
+    /// showing reads going with riding mode closed (owner, Dec 9 2026, Q1). Main thread.
+    var fastDrain: (Int64) -> [RideStore.Fast] = { _ in [] }
+    var fastClear: () -> Void = {}
+    var fastTick: () -> Void = {}
 
     /// `root` holds rides, rides-held and rides-index (the app passes Application Support).
     init(root: URL, settings: UserDefaults, clock: SessionScheduler,
@@ -771,6 +777,15 @@ final class RideController: ObservableObject {
         let now = clock.nowMs, wall = wallClock()
         lastTickMs = now
         phone?.telemetry(wallMs: wall, nowMono: now, recordsReadings: f.link.recordsReadings, metrics: f.metrics)
+        // The faster readings the next push confirmed (FastRecording), written after this tick's frame; a tick that writes
+        // a gap or heartbeat (RideRecorder.record's test: the ride's own scooter, connected and taking readings) drops what
+        // the link holds instead, so no FAST row maps across a gap (ScooterService's tick).
+        let fast: [RideStore.Fast]
+        if RideRecorder.recordsFrame(f.link, rideScooter: active?.scooterId) {
+            fast = fastDrain(now)
+            // Showing faster reads keep running while the ride records, riding mode open or not (Q1).
+            fastTick()
+        } else { fastClear(); fast = [] }
         let enabled = autoStopOn
         let epoch = rideEpoch
         // Off the main thread; the card follows when the step is done.
@@ -784,7 +799,7 @@ final class RideController: ObservableObject {
             }
             var wrote: String?
             if queueError == nil {
-                do { try recorder.record(wallMs: wall, monoMs: now, link: f.link, metrics: f.metrics) }
+                do { try recorder.record(wallMs: wall, monoMs: now, link: f.link, metrics: f.metrics, fast: fast) }
                 catch { queueError = L.ridePausedStorage; recorder.repairBeforeStop = true; wrote = queueError }
             }
             recorder.observeAutoStop(monoMs: now, link: f.link, profile: f.profile ?? "", serial: f.serial, enabled: enabled && queueError == nil,

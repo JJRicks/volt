@@ -17,6 +17,7 @@ public final class CompatibilityReportTest {
     private static final String SERIAL="Q2443ZZ9US7777777",MAC="C0:FF:EE:12:34:56",IDENTITY="A1B2C3D4E5F6",NAME="Alice's scooter";
     public static void main(String[] args) {
         privacy(); keys(); outcomes(); fields(); device(); tests(); tries(); imports(); ids(); authVariants(); oemOnlyControls();
+        acceptedOnlyNote();
         System.out.println("CompatibilityReport tests passed: "+assertions+" assertions");
     }
 
@@ -300,6 +301,15 @@ public final class CompatibilityReportTest {
         check(missing.contains("Authentication: not recorded")&&!missing.contains("Authentication: ?"),"Missing auth wording\n"+missing);
     }
     private static String repeat(String s,int n){StringBuilder b=new StringBuilder();for(int i=0;i<n;i++)b.append(s);return b.toString();}
+    /** Energy recovery read back as set is only accepted (the Try sheet's note); every other control and result says nothing more. */
+    private static void acceptedOnlyNote(){
+        check(CompatibilityReport.acceptedOnly("energy_recovery",CompatibilityReport.tryResult(Arrays.asList((Object)"setting_confirmed"))),"energy recovery read back as set: accepted only");
+        for(String result:new String[]{"no_change_seen","refused","other_value","unconfirmed","not_sent","interrupted"})
+            check(!CompatibilityReport.acceptedOnly("energy_recovery",result),"energy recovery "+result+": no note");
+        for(String feature:new String[]{"start_speed","traction_control","cruise_control","headlight","turn_sound"})
+            check(!CompatibilityReport.acceptedOnly(feature,"worked_here"),feature+" worked here: no note");
+        check(!CompatibilityReport.acceptedOnly(null,null),"nothing: no note");
+    }
     private static void check(boolean condition,String message){assertions++;if(!condition)throw new AssertionError(message);}
     private static Integer transmit(DiscoveryCoordinator d,long now){
         Integer cmd=d.nextRead(now);

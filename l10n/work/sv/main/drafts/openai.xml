@@ -52,6 +52,10 @@
     <string name="main_lock_switch_unavailable" volt:src="a55b943b912e091931c45fc8a7d500c39b35cb5c">Status för det elektroniska låset är inte tillgänglig</string>
     <string name="main_lock_switch_locked" volt:src="4d60bf0eb6acce07f0e801714bb92021d26494f8">Elektroniskt lås, låst. Dubbeltryck eller dra för att låsa upp</string>
     <string name="main_lock_switch_unlocked" volt:src="fc55bab81d123fb9a6463514b0620490442d295f">Elektroniskt lås, upplåst. Dubbeltryck eller dra för att låsa</string>
+    <string name="main_lock_switch_locked_cancel" volt:src="e19f0dc8fee2f585139cb0193447085094f54620">Elektroniskt lås, låst. Dubbeltryck för att avbryta upplåsningen</string>
+    <string name="main_lock_switch_unlocked_cancel" volt:src="aab24b486134b98bd2848d0cea2df4b2d36e7a3d">Elektroniskt lås, upplåst. Dubbeltryck för att avbryta låsningen</string>
+    <string name="main_lock_switch_locked_sent" volt:src="4cad984667ee7bc5c94a0b9f66f4cf5c47e07ef4" volt:attempt="2">Elektroniskt lås, låst. Väntar på att elsparkcykeln låser upp</string>
+    <string name="main_lock_switch_unlocked_sent" volt:src="b93c44f1f5599360da8e8a2ba5b2cf3193f69598">Elektroniskt lås, upplåst. Väntar på att elsparkcykeln ska låsas</string>
     <string name="main_lock_unavailable" volt:src="ec778bdbd8e41fbe8f6966056c6546961946e622">Inte tillgänglig</string>
     <string name="main_lock_unavailable_short" volt:src="ec778bdbd8e41fbe8f6966056c6546961946e622">Inte tillgänglig</string>
     <string name="main_lock_action_unlock" volt:src="9d68cb39376f30a2cdc97bc686e95c99f4743af8">Lås upp</string>

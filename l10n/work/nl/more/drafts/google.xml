@@ -291,6 +291,7 @@
     <string name="more_lab_now_label" volt:src="3d0b03a6e53bb490b7e5568ecf8987a35b67d66f">Nu</string>
     <string name="more_lab_last_try" volt:src="0ec0e7188e9b7beb7f4bf9e14d523a3e8b0daf44">Laatste poging</string>
     <string name="more_lab_refused_note" volt:src="a47cf8ff0992a9dfee52bdb182c229ab7a33ae12">Je step heeft dit de vorige keer geweigerd: hij reageerde met een foutmelding, dus ondersteunt hij deze instelling hoogstwaarschijnlijk niet. Opnieuw proberen levert meestal hetzelfde antwoord op.</string>
+    <string name="more_lab_accepted_ride_note" volt:src="4dd97b7092c9aff748ace684153bed74933801d2">Je step heeft de instelling geaccepteerd, maar bij sommige modellen verandert het rijgedrag mogelijk niet.</string>
     <string name="more_lab_your_answer" volt:src="fb438cab8c7f1c2da0d65daaf34f2a2942052526">Je antwoord</string>
     <string name="more_lab_look_hint" volt:src="79024b39c2dcd29d8f86feba44389adea3be78f4">Kijk naar de step terwijl hij geparkeerd staat. Je antwoord komt in je volgende compatibiliteitsrapport, samen met wat de step heeft teruggelezen.</string>
     <string name="more_yes" volt:src="32d3dd8922307c3d79510f526911181f77546679">Ja</string>
@@ -524,5 +525,5 @@
     <string name="more_scooters_unreadable_confirm_body" volt:src="df6033571207ddf96ea9b2ab5cf0441acbf46fae">Steps die Volt kan lezen, blijven in je lijst. De rest blijft ongewijzigd op deze telefoon en wordt opgenomen in je volgende back-up.</string>
     <string name="more_scooters_unreadable_first" volt:src="e4a033a8c66af852e56ce85909d909c96cb122f9">Zet eerst de opgeslagen stepgegevens die Volt niet kan lezen apart, in ‘Mijn steps’.</string>
     <string name="more_lab_faster_readings" volt:src="7b7f35368c90212059114251c64accea07367b43">Snellere livemetingen</string>
-    <string name="more_lab_faster_readings_sub" volt:src="67641e2b4a359dffdb4d0cad89266b81809796c9">De rijmodus vraagt de step om livemetingen tussen de eigen updates door. Dit gebruikt iets meer Bluetooth.</string>
+    <string name="more_lab_faster_readings_sub" volt:src="283ead0d7c2842d5f2cbe5a6f3ad42dc29712cc5">De rijmodus vraagt de step om live metingen tussen de eigen updates door. Ritopnamen gebruiken ze ook, zodra Volt ze op je step heeft bevestigd. Dit gebruikt iets meer Bluetooth.</string>
 </resources>

@@ -77,6 +77,9 @@ public final class FastPowerReads {
     private var period: Int64 = FastPowerReads.PERIOD_MS
     private var sampleWatts = Double.nan
     private var sampleAt: Int64 = -1
+    /// The shown sample's volts, signed amps and ask time (FastRecording records the pair, never the power).
+    private var sampleV = Double.nan, sampleA = Double.nan
+    private var sampleAskAt: Int64 = -1
     /// The latest push (volts, signed amps) and when it landed, or -1.
     private var pushV = Double.nan, pushA = Double.nan
     private var pushMs: Int64 = -1
@@ -100,6 +103,8 @@ public final class FastPowerReads {
         sampleWatts = .nan; sampleAt = -1; clearHeld()
     }
     public func supported() -> Bool { isSupported }
+    /// Showing (sampleW() offered) rather than checking.
+    public func showing() -> Bool { show }
     /// Showing (PERIOD_MS, sampleW() offered) or checking (FastVerify.VERIFY_PERIOD_MS, nothing shown).
     public func showing(_ show: Bool) {
         self.show = show
@@ -224,7 +229,7 @@ public final class FastPowerReads {
         }
         // Asked before the latest push landed, it is no newer than that push: never shown over it.
         if pushMs > askMs { return nil }
-        sampleWatts = s.watts; sampleAt = nowMs
+        sampleWatts = s.watts; sampleAt = nowMs; sampleV = s.volts; sampleA = s.amps; sampleAskAt = askMs
         return s
     }
 
@@ -260,6 +265,11 @@ public final class FastPowerReads {
     /// The latest power accepted for showing (W; regen negative), or nil: none, stopped, checking, or nothing on this link.
     public func sampleW() -> Double? { show && stopped == .NONE && sampleAt >= 0 ? sampleWatts : nil }
     public func sampleMs() -> Int64 { show && stopped == .NONE ? sampleAt : -1 }
+    /// The shown sample's volts and signed amps (Telemetry's current_a convention for this payload and sign state) and when
+    /// it was asked; meaningful only while sampleMs() is not -1.
+    public func sampleVolts() -> Double { sampleV }
+    public func sampleAmps() -> Double { sampleA }
+    public func sampleAskedMs() -> Int64 { sampleAskAt }
     public func stop() -> FastSpeedReads.Stop { stopped }
     public func reads() -> Int64 { readCount }
     public func answers() -> Int64 { answerCount }

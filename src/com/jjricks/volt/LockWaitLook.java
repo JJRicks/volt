@@ -47,4 +47,26 @@ final class LockWaitLook {
         if (waiting) return Spoken.UPDATING;
         return confirmed ? Spoken.LOCKED : Spoken.UNLOCKED;
     }
+
+    /** What TalkBack's description offers after the confirmed state (a live one; MainActivity says the rest). */
+    enum Hint {
+        /** "Double-tap or slide to lock/unlock": a tap is taken (nothing waits, or only a lock write with no tap in the queue). */
+        CHANGE,
+        /** "Double-tap to cancel unlocking/locking": a tap toward the other side waits unsent, and a tap back takes it back. */
+        CANCEL,
+        /** "Waiting for the scooter to unlock/lock": that tap has gone out; a tap does nothing until the readback settles it. */
+        SENT
+    }
+
+    /**
+     * TalkBack's hint while the state is live. asked is the queue's waiting tap (null with none), sent whether it has gone
+     * out (LockTapQueue.request refuses taps then). Only a tap toward the side not confirmed can be cancelled or awaited:
+     * one the readback already matches is settling, and a tap then is taken as usual. A disabled switch (Widgets edit
+     * mode) takes no tap, so it never offers Cancel: it keeps the usual words, and TalkBack says it's disabled.
+     */
+    static Hint hint(Boolean confirmed, boolean enabled, boolean waiting, Boolean asked, boolean sent) {
+        if (confirmed == null || !waiting || asked == null || asked.equals(confirmed)) return Hint.CHANGE;
+        if (!enabled) return Hint.CHANGE;
+        return sent ? Hint.SENT : Hint.CANCEL;
+    }
 }
