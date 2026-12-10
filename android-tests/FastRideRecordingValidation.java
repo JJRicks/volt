@@ -313,6 +313,18 @@ public final class FastRideRecordingValidation extends ValidationPart {
         main(() -> call(inline, "expand", new Class<?>[0]));
         await(() -> expandedDialog(inline) != null && Boolean.TRUE.equals(field(expandedPanel(inline), "fullDataLoaded")), "the expanded graph never loaded all samples", 20000);
         settle();
+        // The cursor opens on the chart's end: every readout (Wheel speed and Power by default) shows a value there, never
+        // "—", including the lines a FAST ride draws at reading time (RideChartData's end-of-segment hold, #1053 round 2).
+        List<String> readouts = new ArrayList<>();
+        main(() -> {
+            ViewGroup cells = (ViewGroup) field(expandedPanel(inline), "inspection");
+            for (int i = 0; i < cells.getChildCount(); i++) {
+                ViewGroup cell = (ViewGroup) cells.getChildAt(i);
+                readouts.add(((TextView) cell.getChildAt(0)).getText() + "=" + ((TextView) cell.getChildAt(1)).getText());
+            }
+        });
+        require(readouts.size() >= 2, "the expanded graph opens with its readouts: " + readouts);
+        for (String r : readouts) require(!r.endsWith("=\u2014"), "a readout shows a dash when the " + name + " graph opens: " + readouts);
         int values = 0;
         AtomicReference<List<?>> data = new AtomicReference<>();
         main(() -> data.set((List<?>) field(expandedPanel(inline), "data")));

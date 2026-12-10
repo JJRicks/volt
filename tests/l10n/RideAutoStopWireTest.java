@@ -514,7 +514,7 @@ public final class RideAutoStopWireTest {
         check(between(ble, "public void visibility(boolean v,boolean r,long deadline){", "\n").contains("visible=v;recording=r;backgroundDeadlineMs=deadline;if(left)applyHold();"),
                 "Volt leaving sight applies a recorded hold (round 3 F01)");
         check(auto.contains("ble.rideEndedAutomatically(policy.profile,reason,policy.seenOffWhileLinked());"), "the hold needs the scooter seen off on a live link (F05)");
-        String tick = between(svc, "if (isRecording()) {\n                        recordPhoneTelemetry(mono);", "rides.sample(wall, mono, values);");
+        String tick = between(svc, "if (isRecording()) {\n                        recordPhoneTelemetry(mono);", "rides.sample(wall, mono, values");
         check(tick.contains("if (!autoStopLink().recordsReadings()) {"), "the recording tick takes readings only from a link that shows the scooter on (F06)");
         check(tick.contains("rides.markGap(wall, mono, ble.scooterOff() ? \"Scooter switched off\" : \"Bluetooth disconnected\");"),
                 "the gap is a switch-off only with the off verdict; a reconnect's first-push wait continues the drop's gap (round 3 F09)");
