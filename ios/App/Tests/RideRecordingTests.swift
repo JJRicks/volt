@@ -2031,8 +2031,12 @@ extension RideRecordingTests {
         return (window, host.view)
     }
 
+    @MainActor
     private func undoElements(in view: UIView) -> [NSObject] {
-        TestAccessibility.elements(in: view).filter { TestAccessibility.identifier($0) == "short_ride_undo_button" }
+        // The bar's identifier (short_ride_undo) is the one VoiceOver's elements carry; Undo is the one with its name.
+        TestAccessibility.elements(in: view).filter {
+            TestAccessibility.identifier($0)?.hasPrefix("short_ride_undo") == true && $0.accessibilityLabel == L.undo
+        }
     }
 
     /// F01: VoiceOver's double-tap (accessibilityActivate) on Undo takes the bar's accessibility action, which counts as
@@ -2048,7 +2052,9 @@ extension RideRecordingTests {
         let offer = try shortRideOffer()
         let hosted = try hostOverlay()
         defer { hosted.window.isHidden = true; hosted.window.rootViewController = nil }
-        let undo = try XCTUnwrap(undoElements(in: hosted.view).first, "the Undo button is a VoiceOver element")
+        let all = TestAccessibility.elements(in: hosted.view)
+        let undo = try XCTUnwrap(undoElements(in: hosted.view).first, "the Undo button is a VoiceOver element: \(all.count) " +
+            all.map { "\(type(of: $0)) id=\(TestAccessibility.identifier($0) ?? "-") label=\($0.accessibilityLabel ?? "-")" }.joined(separator: "; "))
         // No time has passed on the rides' clock since the bar appeared: inside the guard.
         XCTAssertTrue(undo.accessibilityActivate())
         settle { !self.model.rides.rides.isEmpty }
