@@ -211,6 +211,8 @@ private struct OverlayContent: View {
                 UndoBar(offer: offer, remainingMs: { rides.undoBarRemainingMs() }, top: top, appeared: { rides.undoBarAppeared(offer.rideId) },
                         undo: { shownMs, assistive in rides.undoTapped(offer.rideId, shownMs: shownMs, assistive: assistive) },
                         expired: { rides.undoExpired(offer.rideId) })
+                // One bar per ride: a VoiceOver focus kept on ride A's bar can't act on ride B's (#1080 r2 F02).
+                .id(offer.rideId)
             }
         }
         // ShortRideUndoBar: at most 560 wide, 12 from the sides, and 12 from the foot (or from the status bar at the top).
@@ -271,7 +273,7 @@ enum ShortRideUndoMotion {
 /// foot, or down from the top in riding mode. Its Undo ignores touches and keys for ShortRideUndoGuard's 500 ms after the
 /// bar appears, but not VoiceOver's or Switch Control's activation (#1080 F01; RideController.undoTapped). A bar shown
 /// again late in its time stays until a moment after its fresh guard (RideController.undoBarAppeared, #1080 F02).
-private struct UndoBar: View {
+struct UndoBar: View {
     let offer: RideController.UndoOffer
     /// How long the bar still shows (RideController.undoBarRemainingMs): read again when its wait ends, since a bar
     /// shown again late may have moved it.
@@ -283,8 +285,8 @@ private struct UndoBar: View {
     let undo: (Int64, Bool) -> Void
     let expired: () -> Void
     /// Whether an accessibility activation comes from VoiceOver or Switch Control, which skip the guard (#1080 F01). Full
-    /// Keyboard Access and Voice Control keep it, as Android's keys do.
-    static func assistive() -> Bool { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
+    /// Keyboard Access and Voice Control keep it, as Android's keys do. Tests stand in for the running screen reader.
+    static var assistive: () -> Bool = { UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning }
     /// When this bar appeared (the rides' clock): the tap guard counts from here, or from its offer's start if later.
     /// Until it is stamped every tap counts as one on the arriving bar.
     @State private var appearedMs: Int64 = .max

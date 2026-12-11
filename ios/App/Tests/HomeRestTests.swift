@@ -92,6 +92,25 @@ final class HomeRestTests: XCTestCase {
         XCTAssertEqual(LockSliderTrail.discs(lag: 30, knob: 2, diameter: 4, cx: 0).count, 6, "held to 6, a radius of 2 => 6 steps")
     }
 
+    /// #1076 F01: the full switch's trail draws only while the switch can be used on an enabled card, so a disabled card
+    /// (Widgets' edit mode) draws none when a readback moves its knob; an unused trail draws no discs and is cleared.
+    func testTheFullSwitchsTrailSkipsADisabledCard() throws {
+        XCTAssertTrue(LockBarView.fullTrailShown(enabled: true, target: true, pending: false))
+        XCTAssertTrue(LockBarView.fullTrailShown(enabled: true, target: false, pending: true), "a change waiting")
+        XCTAssertFalse(LockBarView.fullTrailShown(enabled: true, target: false, pending: false), "unavailable")
+        XCTAssertFalse(LockBarView.fullTrailShown(enabled: false, target: true, pending: false), "edit mode")
+        XCTAssertFalse(LockBarView.fullTrailShown(enabled: false, target: false, pending: true), "edit mode, a change waiting")
+        let geometry = LockSliderGeometry(width: 343, height: 58, maximumDiameter: 58, inset: 5)
+        let box = LockTrailBox()
+        box.nowMs = { 10_000 }
+        box.trail.record(0, 10_000 - 30)
+        let cx = CGFloat(geometry.centerFor(0.75))
+        XCTAssertTrue(box.discs(position: 0.75, geometry: geometry, cx: cx, show: false).isEmpty)
+        XCTAssertTrue(box.trail.isEmpty, "cleared")
+        XCTAssertTrue(try source("LockBar.swift").contains(
+            "available: LockBarView.fullTrailShown(enabled: isEnabled, target: bar.target != nil, pending: bar.pending)"))
+    }
+
     // MARK: A14 the status line's spinner
 
     /// DashboardScreen.connectingLabel: one turn a second; still at the top with Reduce Motion; no system spinner.

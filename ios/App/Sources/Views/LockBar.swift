@@ -87,6 +87,11 @@ struct LockBarView: View {
         .voltSensoryFeedback(.warning, trigger: bar.note) { [refusalWarning] _, note in LockBarView.warns(note, refusalWarning: refusalWarning) }
     }
 
+    /// Whether the full switch draws its speed trail: one that can be used (a side to ask for, or a change waiting) on an
+    /// enabled card. Widgets' edit mode (the card's .disabled) draws none, as Android's disabled switch clears its trail
+    /// (#1076 F01).
+    static func fullTrailShown(enabled: Bool, target: Bool, pending: Bool) -> Bool { enabled && (target || pending) }
+
     /// Whether a note that appears under the bar plays the warning buzz.
     static func warns(_ note: String?, refusalWarning: Bool) -> Bool { refusalWarning && note != nil }
 
@@ -117,7 +122,8 @@ struct LockBarView: View {
                     if wordInside { stateWord(geometry: geometry, width: CGFloat(width)) }
                     // The same speed trail behind the knob as Clean's bar (Android draws it on every switch; parity A13).
                     TimelineView(.animation(paused: !trailing || reduceMotion)) { _ in
-                        FullLockThumb(geometry: geometry, position: position, size: proxy.size, available: bar.target != nil || bar.pending,
+                        FullLockThumb(geometry: geometry, position: position, size: proxy.size,
+                                      available: LockBarView.fullTrailShown(enabled: isEnabled, target: bar.target != nil, pending: bar.pending),
                                       ink: knobFill, trail: trailBox, motion: !reduceMotion,
                                       knob: knobView(radius: CGFloat(geometry.radius)))
                     }

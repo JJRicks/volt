@@ -3,6 +3,9 @@
 // ending the ride, recovery at launch, the recording reason, every refusal, the switches' names and defaults, and the
 // Ride page's loading (placeholder, progress line, warm open, a failed load). Synthetic data only.
 
+import Combine
+import SwiftUI
+import UIKit
 import XCTest
 import VoltKit
 @testable import Volt
@@ -1887,5 +1890,227 @@ extension RideRecordingTests {
         XCTAssertEqual(center.updates, sent + 1, "sent at once")
         XCTAssertEqual(center.up[key]?.state.plannedEnd, Date(timeIntervalSince1970: Double(deadline!) / 1000))
         XCTAssertEqual(center.up[key]?.stale, Date(timeIntervalSince1970: Double(base + clock.nowMs + LiveActivities.staleMs) / 1000))
+    }
+}
+
+// MARK: #1082 r2 P3: an overdue end's failed save shows Retry save only when the ride's last stop failed too
+
+extension RideRecordingTests {
+    /// A no-motion countdown that ran out while Volt was suspended: the clock is a minute past its deadline and no step
+    /// has run since. Every message said from here on is collected in `said`.
+    private func pastAnOverdueCountdown(base: Int64, said: @escaping (String) -> Void) throws -> (id: String, sub: AnyObject) {
+        let center = FakeNoticeCenter()
+        center.permissionNow = .allowed
+        AppModel.makeNoticeCenter = { center }
+        model = makeModel()
+        model.rides.wallClock = { [unowned self] in base + self.clock.nowMs }
+        model.notices.visibleSource = { false }
+        try openAndConnect()
+        XCTAssertEqual(model.rides.start(), .started)
+        let id = try XCTUnwrap(model.rides.active?.id)
+        ride(seconds: 60)
+        ride(seconds: 9 * 60 + 30, speedTenths: 0)
+        let deadline = try XCTUnwrap(model.notices.rides?.deadlineWall, "the no-motion countdown runs")
+        ride(seconds: Int((deadline - (base + clock.nowMs)) / 1_000) - 10, speedTenths: 0)
+        settle()
+        XCTAssertTrue(model.rides.recording)
+        clock.advance(deadline - (base + clock.nowMs) + 60_000)
+        let sub = model.rides.$message.sink { if let m = $0 { said(m.text) } }
+        return (id, sub)
+    }
+
+    /// The overdue end's write fails once; the next try works.
+    private func failTheOverdueSaveOnce() {
+        var thrown = false
+        model.rides.overdueSaveFault = {
+            guard !thrown else { return }
+            thrown = true
+            throw CocoaError(.fileWriteNoPermission)
+        }
+    }
+
+    /// Stop tapped past the deadline: the overdue end's save fails, the rider's own stop then saves the ride. Only that
+    /// outcome shows: no "could not be saved" and no Retry save once the main thread has run everything posted.
+    func testAFailedOverdueEndInsideASavedStopShowsNoRetrySave() throws {
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        var said: [String] = []
+        let (id, sub) = try pastAnOverdueCountdown(base: 1_800_000_000_000) { said.append($0) }
+        defer { withExtendedLifetime(sub) {} }
+        failTheOverdueSaveOnce()
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        XCTAssertFalse(model.rides.recording)
+        XCTAssertEqual(model.rides.pause, .none)
+        XCTAssertNil(model.rides.recordingError)
+        XCTAssertFalse(said.contains(L.rideSaveFailed), "said: \(said)")
+        XCTAssertNotNil(try savedRides().first { $0.id == id }, "the rider's stop saved it")
+    }
+
+    /// A step's overdue end fails on the queue while the rider's Stop waits behind it, and that Stop saves: the step's
+    /// posted failure lands after stopped() and is dropped (its ride is over).
+    func testAStepsFailedOverdueEndThenASavedStopShowsNoRetrySave() throws {
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        var said: [String] = []
+        let (id, sub) = try pastAnOverdueCountdown(base: 1_800_000_000_000) { said.append($0) }
+        defer { withExtendedLifetime(sub) {} }
+        failTheOverdueSaveOnce()
+        model.rides.tick()
+        XCTAssertEqual(model.rides.stop(), .stopped, "the rider's stop, queued behind the failed step")
+        settle()
+        XCTAssertFalse(model.rides.recording)
+        XCTAssertEqual(model.rides.pause, .none, "no Retry save with no ride")
+        XCTAssertNil(model.rides.recordingError)
+        XCTAssertFalse(said.contains(L.rideSaveFailed), "said: \(said)")
+        XCTAssertNotNil(try savedRides().first { $0.id == id })
+    }
+
+    /// The same failed step with no Stop after it: Retry save shows, as before; Retry save then saves the ride.
+    func testAStepsFailedOverdueEndShowsRetrySave() throws {
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        var said: [String] = []
+        let (id, sub) = try pastAnOverdueCountdown(base: 1_800_000_000_000) { said.append($0) }
+        defer { withExtendedLifetime(sub) {} }
+        failTheOverdueSaveOnce()
+        model.rides.tick()
+        settle()
+        XCTAssertTrue(model.rides.recording, "the ride stays for Retry save")
+        XCTAssertEqual(model.rides.pause, .saveFailed)
+        XCTAssertEqual(model.rides.recordingError, L.rideSaveFailed)
+        XCTAssertEqual(said.filter { $0 == L.rideSaveFailed }.count, 1, "said: \(said)")
+        XCTAssertEqual(model.rides.stop(), .stopped, "Retry save")
+        settle()
+        XCTAssertEqual(model.rides.pause, .none)
+        XCTAssertNotNil(try savedRides().first { $0.id == id })
+    }
+
+    /// Stop tapped past the deadline when neither save can be written: Retry save, said once (the overdue end's failure
+    /// is no longer posted on top of the Stop's own).
+    func testAFailedOverdueEndInsideAFailedStopShowsRetrySaveOnce() throws {
+        defer { AppModel.makeNoticeCenter = { SystemNoticeCenter() } }
+        var said: [String] = []
+        let (id, sub) = try pastAnOverdueCountdown(base: 1_800_000_000_000) { said.append($0) }
+        defer { withExtendedLifetime(sub) {} }
+        let journal = root.appendingPathComponent("rides/\(id).csv")
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: journal.path)
+        failTheOverdueSaveOnce()
+        XCTAssertEqual(model.rides.stop(), .notStopped)
+        settle()
+        XCTAssertTrue(model.rides.recording)
+        XCTAssertEqual(model.rides.pause, .saveFailed)
+        XCTAssertEqual(said.filter { $0 == L.rideSaveFailed }.count, 1, "said: \(said)")
+        XCTAssertTrue(said.contains(L.rideCouldNotStop))
+    }
+}
+
+// MARK: #1080 r2 F01 and F02: the Undo bar hosted, activated the way VoiceOver does
+
+extension RideRecordingTests {
+    /// A ride too short to keep, stopped: its Undo offer.
+    private func shortRideOffer() throws -> RideController.UndoOffer {
+        XCTAssertEqual(model.rides.start(), .started)
+        ride(seconds: 5, speedTenths: 0)
+        XCTAssertEqual(model.rides.stop(), .stopped)
+        settle()
+        return try XCTUnwrap(model.rides.undoOffer, "too short to keep: held, with Undo")
+    }
+
+    /// The app's ride overlay in a window of the test host's scene (a frame-only window never draws a change).
+    @MainActor
+    private func hostOverlay() throws -> (window: UIWindow, view: UIView) {
+        func scene() -> UIWindowScene? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
+        spin({ scene() != nil }, timeout: 10)
+        let host = UIHostingController(rootView: RideOverlay().environmentObject(model))
+        let window = UIWindow(windowScene: try XCTUnwrap(scene(), "the test host's scene"))
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        spin({ false }, timeout: 0.8)
+        return (window, host.view)
+    }
+
+    @MainActor
+    private func undoElements(in view: UIView) -> [NSObject] {
+        // The bar's identifier (short_ride_undo) is the one VoiceOver's elements carry; Undo is the one with its name.
+        TestAccessibility.elements(in: view).filter {
+            TestAccessibility.identifier($0)?.hasPrefix("short_ride_undo") == true && $0.accessibilityLabel == L.undo
+        }
+    }
+
+    /// F01: VoiceOver's double-tap (accessibilityActivate) on Undo takes the bar's accessibility action, which counts as
+    /// assistive: an Undo the instant the bar appeared, inside the 500 ms guard, keeps the ride and is traced as one.
+    @MainActor
+    func testVoiceOversUndoInsideTheGuardKeepsTheRide() throws {
+        let was = TestAccessibility.turnOn()
+        defer { TestAccessibility.restore(was) }
+        let assistive = UndoBar.assistive
+        defer { UndoBar.assistive = assistive }
+        UndoBar.assistive = { true }
+        try openAndConnect()
+        let offer = try shortRideOffer()
+        let hosted = try hostOverlay()
+        defer { hosted.window.isHidden = true; hosted.window.rootViewController = nil }
+        let all = TestAccessibility.elements(in: hosted.view)
+        let undo = try XCTUnwrap(undoElements(in: hosted.view).first, "the Undo button is a VoiceOver element: \(all.count) " +
+            all.map { "\(type(of: $0)) id=\(TestAccessibility.identifier($0) ?? "-") label=\($0.accessibilityLabel ?? "-")" }.joined(separator: "; "))
+        // No time has passed on the rides' clock since the bar appeared: inside the guard.
+        XCTAssertTrue(undo.accessibilityActivate())
+        settle { !self.model.rides.rides.isEmpty }
+        XCTAssertNil(model.rides.undoOffer)
+        XCTAssertEqual(try savedRides().map(\.id), [offer.rideId], "kept: the guard doesn't apply to VoiceOver")
+        XCTAssertTrue(model.rides.holdTrace.last.map { $0.hasPrefix("undo.bar.assist ") && $0.hasSuffix(" 0 restored") } == true,
+                      "\(model.rides.holdTrace)")
+    }
+
+    /// The same activation with neither VoiceOver nor Switch Control running (Full Keyboard Access, Voice Control) keeps
+    /// the guard: inside it the Undo is ignored and the bar stays. Together with the test above, the activation reaches
+    /// the bar's accessibility action, not the Button's own closure (which never counts as assistive).
+    @MainActor
+    func testAnAccessibilityActivationWithoutAScreenReaderKeepsTheGuard() throws {
+        let was = TestAccessibility.turnOn()
+        defer { TestAccessibility.restore(was) }
+        let assistive = UndoBar.assistive
+        defer { UndoBar.assistive = assistive }
+        UndoBar.assistive = { false }
+        try openAndConnect()
+        let offer = try shortRideOffer()
+        let hosted = try hostOverlay()
+        defer { hosted.window.isHidden = true; hosted.window.rootViewController = nil }
+        let undo = try XCTUnwrap(undoElements(in: hosted.view).first)
+        _ = undo.accessibilityActivate()
+        settle()
+        XCTAssertEqual(model.rides.undoOffer, offer, "ignored inside the guard: the bar and its offer stay")
+        XCTAssertTrue(try savedRides().isEmpty)
+        XCTAssertTrue(model.rides.holdTrace.last.map { $0.hasPrefix("undo.bar.inside ") && $0.hasSuffix(" 0 ignored") } == true,
+                      "\(model.rides.holdTrace)")
+    }
+
+    /// F02: a second short ride's bar is a new element (the bar is keyed to its ride), so a VoiceOver focus kept on the
+    /// first ride's Undo can't bring back the second ride.
+    @MainActor
+    func testASecondShortRidesBarIsItsOwnElement() throws {
+        let was = TestAccessibility.turnOn()
+        defer { TestAccessibility.restore(was) }
+        let assistive = UndoBar.assistive
+        defer { UndoBar.assistive = assistive }
+        UndoBar.assistive = { true }
+        try openAndConnect()
+        let first = try shortRideOffer()
+        let hosted = try hostOverlay()
+        defer { hosted.window.isHidden = true; hosted.window.rootViewController = nil }
+        let kept = try XCTUnwrap(undoElements(in: hosted.view).first, "ride A's Undo")
+        let second = try shortRideOffer()
+        XCTAssertNotEqual(second.rideId, first.rideId)
+        spin({ false }, timeout: 0.8)
+        let now = undoElements(in: hosted.view)
+        XCTAssertEqual(now.count, 1, "one bar")
+        XCTAssertFalse(now.contains { $0 === kept }, "ride B's bar is not ride A's element")
+        // The focus kept on ride A's Undo: activating it doesn't bring ride B back.
+        _ = kept.accessibilityActivate()
+        settle()
+        XCTAssertEqual(model.rides.undoOffer?.rideId, second.rideId, "ride B still offered")
+        XCTAssertTrue(try savedRides().isEmpty, "nothing kept")
     }
 }
