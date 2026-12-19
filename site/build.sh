@@ -27,7 +27,8 @@ shared_files=(favicon.svg favicon-32.png apple-touch-icon.png icon-192.png icon-
 version="$(sed -n 's/.*android:versionName="\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' "$repo/AndroidManifest.xml" | head -n 1)"
 [ -n "$version" ] || { echo "No versionName in AndroidManifest.xml" >&2; exit 1; }
 
-# Shared files that don't come from src/ directly: screenshots, the app's Saira fonts and their notices.
+# Shared files that don't come from src/'s top level: screenshots, the privacy policy, the app's Saira fonts and
+# their notices.
 add_common() {
   local out="$1"
   mkdir -p "$out/fonts" "$out/img"
@@ -35,6 +36,11 @@ add_common() {
   for weight in regular medium semibold bold; do
     cp "$repo/res/font/saira_$weight.ttf" "$out/fonts/saira-$weight.ttf"
   done
+  # The privacy policy (https://volt.jjricks.com/privacy/), the same in every variant, so it is served
+  # whichever variant is live. Play Console and the apps link to that address. nginx serves the folder
+  # address through its own location (nginx/volt-homepage.conf), since try_files $uri finds files only.
+  mkdir -p "$out/privacy"
+  cp "$src/privacy/index.html" "$src/privacy/privacy.css" "$out/privacy/"
   {
     printf 'Volt homepage: third-party notices\n\n'
     printf '=== Saira typeface (regular, medium, semibold, bold) ===\n'

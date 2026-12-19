@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Privacy policy · Volt</title>
+  <meta name="description" content="Volt's privacy policy: what the Volt scooter app keeps on your phone, the few things that can leave it, and only when you choose.">
+  <meta name="theme-color" content="#0a0a0b">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="canonical" href="https://volt.jjricks.com/privacy/">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png">
+  <link rel="stylesheet" href="privacy.css?v=1">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <a class="brand" href="../" aria-label="Volt home">
+      <svg class="brand-mark" viewBox="0 0 108 108" aria-hidden="true"><path class="bolt-edge" d="M66,27 L38,61 L54,61 L49,86 L79,50 L62,50 Z"/><path class="bolt-face" d="M62,24 L34,58 L50,58 L45,83 L75,47 L58,47 Z"/></svg>
+      <span>VOLT</span>
+    </a>
+    <a class="top-link" href="../">Back to the homepage</a>
+  </header>
+
+  <main id="main">
+    <p class="eyebrow">Privacy</p>
+    <h1>Volt privacy policy</h1>
+    <p class="updated">Last updated December 19, 2026</p>
+
+    <p>This policy covers <strong>Volt</strong>, the companion app for electric scooters, on Android (from Google Play or GitHub) and on iPhone. Volt is an independent, open source project by JJRicks. It is not affiliated with, endorsed by or sponsored by NAVEE.</p>
+
+    <div class="summary">
+      <ul>
+        <li>Volt has <strong>no account, no server of its own, no analytics, no ads and no crash uploader</strong>. It doesn't use an advertising ID and doesn't sell or rent data.</li>
+        <li>Your scooters, owner keys, rides, routes, charge recordings and settings are kept <strong>on your phone</strong>.</li>
+        <li>Something leaves your phone only when you turn on a map background, email Volt, export or back up a file, or (GitHub build only) check for updates. On iPhone, the phone's own iCloud or computer backup also includes Volt's data. Each is described below.</li>
+      </ul>
+    </div>
+
+    <ul class="toc" aria-label="On this page">
+      <li><a href="#on-your-phone">On your phone</a></li>
+      <li><a href="#leaves">What can leave your phone</a></li>
+      <li><a href="#permissions">Permissions</a></li>
+      <li><a href="#iphone">iPhone</a></li>
+      <li><a href="#security">Security</a></li>
+      <li><a href="#deleting">Deleting data</a></li>
+      <li><a href="#contact">Contact</a></li>
+    </ul>
+
+    <h2 id="on-your-phone">What Volt keeps on your phone</h2>
+    <p>Volt talks to your scooter directly over Bluetooth. To do that and to show your history, it saves these in its private app storage on your phone:</p>
+    <ul>
+      <li>Your scooters: the Bluetooth owner key, the scooter's address and serial number, the name you gave it and its model.</li>
+      <li>Your preferences, Home layouts, notes and favourites.</li>
+      <li>Readings from your scooter: last-seen values and a connected history (up to 50 MiB, kept for at most two years in summaries).</li>
+      <li>Rides you record: the scooter's readings, plus samples from the phone during the ride. These are GPS location (if you allow location access), air pressure (if the phone has a barometer; on iPhone, if you allow Motion &amp; Fitness) and motion. You can turn off GPS route and Motion sensors in Ride › Recording settings.</li>
+      <li>Charge recordings (up to 1,000 charges) and your battery alert choices.</li>
+      <li>Map pictures you have viewed, if you turn on a map background, so maps usually still show offline. They show which areas you looked at. On Android, Volt keeps them up to the limit you pick in Map settings. On iPhone, Volt keeps no map store; Apple's map has its own cache, which iOS manages.</li>
+      <li>Short logs that explain connection problems and what a control did. They never hold your owner key, PIN, serial number, Bluetooth address, names, locations or raw scooter data.</li>
+      <li>The last time Volt crashed, if it has: the type of error and where in Volt's own code. It stays on the phone unless you send it in a report.</li>
+    </ul>
+    <p>None of this is sent to us or to anyone else, except what you choose to send as described below. On iPhone, the iPhone's own iCloud or computer backup also copies it; iCloud Backup is on by default, and you can turn it off for Volt in Settings. On Android, Volt opts out of Google's cloud backup and device-to-device transfer, so it isn't copied into your Google backup. The phone's GPS, barometer and motion sensors are used only while a ride is recording, and GPS only if you allow location access. Volt never asks for background location access and doesn't use Bluetooth scans to find where you are.</p>
+
+    <h2 id="leaves">What can leave your phone, and when</h2>
+
+    <h3>Map backgrounds (off until you turn them on)</h3>
+    <p>Ride maps, and the card for your last ride on Home, can show a map under your route. Each is off by default. The first time you turn one on, Volt names the map provider and tells you what it will see, and nothing is requested until you agree. Then, while a map is on screen, Volt downloads map pictures over an encrypted (HTTPS) connection from:</p>
+    <ul>
+      <li><strong>Android:</strong> <a href="https://www.openstreetmap.org/">OpenStreetMap</a> by default (<a href="https://osmfoundation.org/wiki/Privacy_Policy">its privacy policy</a>), or USGS Topo (United States) or another HTTPS map provider if you choose one. If you turned maps on in Volt 1.13 or earlier and never chose a provider, Volt keeps using USGS Topo;</li>
+      <li><strong>iPhone:</strong> Apple Maps (<a href="https://www.apple.com/legal/privacy/">Apple's privacy policy</a>).</li>
+    </ul>
+    <p>Like any map, those requests show the provider your IP address, the area and zoom you are looking at (which can show where you rode), and Volt's name and version. Volt never uploads a route or ride file. The provider handles this under its own privacy policy. You can turn maps off at any time in Ride › Recording settings › Map settings. Set <strong>Online map</strong> to Off for ride maps, and turn off <strong>Map on Home's last ride</strong> for the card on Home. The route is still drawn without them.</p>
+
+    <h3>Emails you choose to send to Volt</h3>
+    <p>Volt can prepare an email to <a href="mailto:volt-reports@jjricks.com">volt-reports@jjricks.com</a>: when you tap <strong>Report an issue</strong>, share a compatibility report for a scooter model, share connection details after a failed first connection, or <strong>Email to Volt</strong> your charge recordings. Volt opens your email app with the draft. If you tap <strong>Share</strong> on a compatibility report, or on an iPhone without Mail set up, it opens the share sheet instead, where you pick where it goes. You can read, change or discard it, and nothing is sent unless you send it. If you send it, we receive:</p>
+    <ul>
+      <li>your email address and anything you write;</li>
+      <li>Volt's version, your phone's model and Android or iOS version, and the scooter's model;</li>
+      <li>for compatibility and connection reports: the scooter's model number, firmware versions, the results of Volt's read-only checks and error codes;</li>
+      <li>if <strong>Include diagnostics</strong> is ticked (it is by default, and you can untick it and preview the file): a diagnostics file with Volt's recent connection and control logs, the selected scooter's charging schedule records and current readings (without serial numbers), a list of Volt's settings, how Volt was installed, your phone's language, display, permission and power-saving state, how many rides and charges are saved, and the type and place of Volt's last crash;</li>
+      <li>for charge recordings: each charge's dates, times and battery readings (level, voltage, current, power, temperature), and the saved scooter's random profile ID, which groups recordings of the same scooter.</li>
+    </ul>
+    <p>These never contain your owner key, PIN, the scooter's serial number or Bluetooth address, scooter or profile names, locations or routes. Volt checks the diagnostics file before attaching it and leaves it out if any of those would appear.</p>
+    <p>We use what you send only to answer you, fix problems, add support for scooter models and improve Volt's estimates. We don't sell it, share it for advertising or publish it. It passes through your own email provider and our email forwarding and mailbox providers, who handle it for us. We keep these emails only as long as we need them for the issue or model they're about, and we delete them sooner if you ask.</p>
+
+    <h3>Files you export, share or back up</h3>
+    <p>Ride exports (GPX, CSV, JSON), charge exports, dashboard layouts, owner setup files, the diagnostics file from Data › Diagnostics › <strong>Export</strong> (<code>navee-diagnostics.json</code>) and password-encrypted <code>.voltbackup</code> backups go only where you choose with your phone's file picker or share sheet. <strong>Auto-save rides</strong> (off by default) writes each finished ride into one folder you pick. A ride export can include precise locations. The diagnostics file holds the scooter's readings and raw replies, including the scooter's and battery's serial numbers. An owner setup file contains your scooter's owner key. A <code>.voltbackup</code> lists every saved scooter's name and serial number, even if you back up only rides; only a backup of <strong>App preferences</strong> alone leaves them out. Keep these files private. If the folder you pick syncs to a cloud service, that service gets the files under its own terms; Volt itself uploads nothing.</p>
+
+    <h3>Update checks (Android, GitHub build only)</h3>
+    <p>Volt from Google Play and Volt for iPhone are updated by their store and never check for updates themselves. The Android build downloaded from GitHub has an optional update check: only after you agree, it asks GitHub (<code>api.github.com</code>) for the latest release, which shows GitHub your IP address and Volt's version. An update is downloaded by your browser, never by Volt.</p>
+
+    <h3>Links and setup helpers</h3>
+    <p>Links in Volt (help pages, setup guides, this policy) open in your browser, which sends the usual web request data to that site. The optional pairing website, <a href="https://pairscooter.jjricks.com/">pairscooter.jjricks.com</a>, runs in your browser and works on your own phone and computer; it has no analytics and no upload of your key. Volt never asks for your NAVEE or Google password.</p>
+
+    <h2 id="permissions">Android permissions</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Permission</th><th scope="col">Why Volt uses it</th></tr></thead>
+        <tbody>
+          <tr><td>Nearby devices (Bluetooth scan and connect)</td><td>Find and connect to your scooter. Scans are marked as never used for location.</td></tr>
+          <tr><td>Location (approximate and precise)</td><td>Record a ride's route with the phone's GPS, while you record a ride with GPS on. Android 8 to 11 also require Location permission for Bluetooth scanning; granting it doesn't start location recording. Volt never asks for background location.</td></tr>
+          <tr><td>Notifications</td><td>Connection, ride and charge status, the alerts you turn on, and maintenance reminders.</td></tr>
+          <tr><td>Foreground service (connected device, location)</td><td>Keep the scooter connection, or a ride recording with GPS, running with a visible notification when you leave the app.</td></tr>
+          <tr><td>Internet and network state</td><td>Map backgrounds you turn on, and (GitHub build) the optional update check. Bluetooth controls and recording work offline.</td></tr>
+          <tr><td>Vibration, wake lock, run after restart</td><td>Haptic feedback; keeping a recording or charge alert running with the screen off; keeping maintenance reminders planned after a restart.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The GitHub build also offers an optional setup route through Shizuku, which copies your own scooter's key from the NAVEE app on the same phone after you approve it. The Google Play build doesn't include it.</p>
+
+    <h2 id="iphone">Volt for iPhone</h2>
+    <p>Volt for iPhone keeps the same data for the same purposes, in its own private storage. Owner keys are kept in the iOS Keychain on that iPhone and aren't synced to iCloud Keychain. Unlike Android, the iPhone's own iCloud or computer backup includes Volt's data; you can turn off iCloud Backup for Volt in the iPhone's Settings. Volt asks for Bluetooth, Location (While Using the App), Motion &amp; Fitness (the barometer, during a ride), Camera (only to scan an owner key QR code; no photo is kept) and Notifications, each when it is first needed.</p>
+
+    <h2 id="security">How your data is protected</h2>
+    <p>Data on your phone is protected by your phone's app sandbox and screen lock; Volt doesn't add a separate encryption layer to it. Backups you make in Volt (<code>.voltbackup</code> files) are encrypted with a password you choose, which Volt doesn't save. The iPhone's own backups follow its settings instead: iCloud Backup, or a computer backup that is encrypted only if you turn that on. Map downloads and GitHub update checks use HTTPS. Volt has no server, so there is no Volt database of users to leak.</p>
+
+    <h2 id="children">Children</h2>
+    <p>Volt is made for adult scooter owners and isn't directed at children.</p>
+
+    <h2 id="deleting">Deleting your data</h2>
+    <ul>
+      <li>In Volt: delete rides and charge recordings, clear connected history, or forget a scooter (Settings › My scooters, and Data &amp; history).</li>
+      <li>On Android, saved map pictures are deleted separately: tap <strong>Clear</strong> in Map settings. Deleting rides doesn't remove them.</li>
+      <li>Uninstalling Volt, or clearing its storage in Android's settings, deletes everything Volt keeps on the phone. It doesn't delete files you exported or backed up elsewhere. On iPhone, forget each scooter first if you want its owner key removed from the Keychain.</li>
+      <li>To have an email you sent us deleted, write to <a href="mailto:volt-reports@jjricks.com">volt-reports@jjricks.com</a> from the same address. We delete it and its attachments, and confirm when it's done.</li>
+    </ul>
+
+    <h2 id="changes">Changes to this policy</h2>
+    <p>If what Volt does with data changes, we update this page and the date at the top before the version with the change is released. The full technical description, kept with the source code, is <a href="https://github.com/JJRicks/volt/blob/main/PRIVACY.md">PRIVACY.md</a>.</p>
+
+    <h2 id="contact">Contact</h2>
+    <p>Questions about privacy, or a request to delete something you sent: <a href="mailto:volt-reports@jjricks.com">volt-reports@jjricks.com</a>. Developer: JJRicks, <a href="https://github.com/JJRicks/volt">github.com/JJRicks/volt</a>.</p>
+  </main>
+
+  <footer class="footer">
+    <p>Volt is an independent project and is not affiliated with NAVEE. NAVEE is a trademark of its owner.</p>
+    <p><a href="../">volt.jjricks.com</a></p>
+  </footer>
+</body>
+</html>
