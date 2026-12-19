@@ -310,6 +310,7 @@ on:
       - 'src/com/jjricks/volt/StatusCadence.java'
       - 'src/com/jjricks/volt/StatusFields.java'
       - 'src/com/jjricks/volt/StatusRungs.java'
+      - 'src/com/jjricks/volt/StoreBuild.java'
       - 'src/com/jjricks/volt/SunTimes.java'
       - 'src/com/jjricks/volt/Telemetry.java'
       - 'src/com/jjricks/volt/TestJournal.java'

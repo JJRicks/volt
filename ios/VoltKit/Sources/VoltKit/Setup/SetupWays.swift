@@ -110,7 +110,6 @@ public enum SetupWays {
                 let fits = r == SHIZUKU ? android11 : kit
                 if fits { best.append(Way(r, .USUAL)) }
             }
-            if build == .PLAY { best.append(Way(TYPED, .USUAL)) }
             // Nothing this phone and kit can do: the copy routes still lead, saying what they need. Never a new key.
             if best.isEmpty {
                 for r in COPIES where offered.contains(r) && r != SHIZUKU { best.append(Way(r, .NEEDS_COMPUTER_CABLE)) }

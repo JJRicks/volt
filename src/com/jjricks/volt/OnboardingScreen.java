@@ -130,8 +130,7 @@ public final class OnboardingScreen implements AppScreen {
     private static final String WEBADB_URL = "https://pairscooter.jjricks.com/";
     private static final String PLATFORM_TOOLS_URL = "https://developer.android.com/tools/releases/platform-tools";
     /** Play's "get the source" opens the repository, not the APK downloads (compile-time constants: StoreBuild.PLAY). */
-    private static final String SOURCE_URL = StoreBuild.PLAY ? "https://github.com/JJRicks/volt"
-            : "https://github.com/JJRicks/volt/releases/latest";
+    private static final String SOURCE_URL = StoreBuild.PLAY ? "https://github.com/JJRicks/volt" : "https://github.com/JJRicks/volt/releases/latest";
     /** Play has no Shizuku route, so its dex doesn't carry the package name (tools/play/play_build.py checks). */
     private static final String SHIZUKU_PACKAGE = StoreBuild.PLAY ? "" : "moe.shizuku.privileged.api";
     private static final String[] STEP_NAMES = {"Prepare", "USB debugging", "Connect computer",
