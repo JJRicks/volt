@@ -129,8 +129,10 @@ public final class OnboardingScreen implements AppScreen {
     private static final String NEW_KEY = "new_key";
     private static final String WEBADB_URL = "https://pairscooter.jjricks.com/";
     private static final String PLATFORM_TOOLS_URL = "https://developer.android.com/tools/releases/platform-tools";
-    private static final String SOURCE_URL = "https://github.com/JJRicks/volt/releases/latest";
-    private static final String SHIZUKU_PACKAGE = "moe.shizuku.privileged.api";
+    /** Play's "get the source" opens the repository, not the APK downloads (compile-time constants: StoreBuild.PLAY). */
+    private static final String SOURCE_URL = StoreBuild.PLAY ? "https://github.com/JJRicks/volt" : "https://github.com/JJRicks/volt/releases/latest";
+    /** Play has no Shizuku route, so its dex doesn't carry the package name (tools/play/play_build.py checks). */
+    private static final String SHIZUKU_PACKAGE = StoreBuild.PLAY ? "" : "moe.shizuku.privileged.api";
     private static final String[] STEP_NAMES = {"Prepare", "USB debugging", "Connect computer",
             "Run helper", "Import", "Nearby devices", "Connect scooter"};
     private static final String COMMAND = "python3 setup/capture-owner.py --push";
@@ -456,7 +458,10 @@ public final class OnboardingScreen implements AppScreen {
         return false;
     }
 
-    private String path() { return prefs.getString(KEY_PATH, WEBADB); }
+    /** The chosen route; the Play build never takes one it doesn't offer (SetupWays.offeredRoute). */
+    private String path() {
+        return StoreBuild.PLAY ? SetupWays.offeredRoute(SetupWays.Build.PLAY, prefs.getString(KEY_PATH, WEBADB)) : prefs.getString(KEY_PATH, WEBADB);
+    }
     private boolean isComputerCapture() { return CAPTURE.equals(path()) || WEBADB.equals(path()); }
     /** Typed keys and new keys share the identity step's place (step 5); everything else imports a file. */
     private int importStep() { return ACCOUNT_ROUTE.equals(path()) ? ACCOUNT : TYPED.equals(path()) || NEW_KEY.equals(path()) ? IDENTITY : IMPORT; }
@@ -1022,7 +1027,7 @@ public final class OnboardingScreen implements AppScreen {
             prefs.edit().putString(KEY_PATH, chosen).apply();
             if (RESTORE.equals(chosen)) {
                 host.dataBackup(true, null);
-            } else if (SHIZUKU.equals(chosen)) {
+            } else if (!StoreBuild.PLAY && SHIZUKU.equals(chosen)) {
                 if (!shizukuSupported) { host.toast(T.onboardingNeedsAndroid11()); return; }
                 if (pendingOwnerFile().exists()) { host.toast(T.onboardingFinishImportFirst()); go(IMPORT); return; }
                 if (!prepareProfileChange()) return;
@@ -1132,9 +1137,9 @@ public final class OnboardingScreen implements AppScreen {
         go(WAYS);
     }
 
-    /** The ways for the answers given so far (SetupWays). Android has one build, the GitHub one. */
+    /** The ways for the answers given so far (SetupWays), for this build: GitHub's, or Play's without Shizuku and the computer helper. */
     private SetupWays.Ranking ranking() {
-        return SetupWays.rank(SetupWays.Build.GITHUB, have(), navee(),
+        return SetupWays.rank(StoreBuild.PLAY ? SetupWays.Build.PLAY : SetupWays.Build.GITHUB, have(), navee(),
                 prefs.getBoolean(KEY_TICK + KIT_COMPUTER, false), prefs.getBoolean(KEY_TICK + KIT_CABLE, false), Build.VERSION.SDK_INT >= 30,
                 prefs.getBoolean(KEY_TICK + NEW_KEY_REFUSED, false));
     }
@@ -1237,7 +1242,7 @@ public final class OnboardingScreen implements AppScreen {
         String chosen = path();
         if (RESTORE.equals(chosen)) {
             host.dataBackup(true, null);
-        } else if (SHIZUKU.equals(chosen)) {
+        } else if (!StoreBuild.PLAY && SHIZUKU.equals(chosen)) {
             if (Build.VERSION.SDK_INT < 30) { host.toast(T.onboardingNeedsAndroid11()); return; }
             if (pendingOwnerFile().exists()) { host.toast(T.onboardingFinishImportFirst()); go(IMPORT); return; }
             if (!prepareProfileChange()) return;

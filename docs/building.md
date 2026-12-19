@@ -13,6 +13,7 @@ Volt uses **Java and native Android views**, built with Android SDK tools and sh
 | Android platform-tools | Needed to install on a device or emulator |
 | Android emulator and a system image | Optional: for trying your build without a phone. These steps were tested on Android Studio's Medium Phone virtual device, API 36.1 |
 | Shell utilities | Bash, Git, `zip` and standard Unix utilities |
+| bundletool | Only for the Google Play bundle: **1.18.3**, pinned by its SHA-256 and fetched with `python3 setup/bundletool.py --fetch` ([The Google Play build](play-build.md)) |
 
 Android Studio's SDK Manager installs the SDK packages: **Android 16 (API 36)** platform, build-tools **36.1.0**, platform-tools and, if you want one, the emulator. Android Studio also bundles a suitable JDK.
 
@@ -65,6 +66,8 @@ Your build's version name marks it as a development build of the release it's ba
 | `NAVEE_BUILD_DIR` | `.local/build` |
 | `NAVEE_KEY_DIR` | `.local/keys` |
 | `NAVEE_APK_PATH` | `dist/volt.apk` |
+| `VOLT_STORE` | unset: the GitHub APK. `play` builds the Google Play bundle instead ([The Google Play build](play-build.md)) |
+| `VOLT_AAB_PATH` | `dist/volt-play.aab`, the Play bundle |
 
 Relative override paths resolve from the repository root. An optional, ignored `local-build.env` can hold trusted local shell assignments; explicit environment values take precedence. Build output, local keys and this configuration file are ignored by Git. Keep custom output paths outside tracked source, and review staged files before pushing. Custom signing configuration is described in [Contributing](../CONTRIBUTING.md#signing-and-private-files).
 

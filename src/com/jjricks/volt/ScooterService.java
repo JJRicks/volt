@@ -437,8 +437,10 @@ public final class ScooterService extends Service {
         if (scheduleTesting()) return T.serviceWaitScheduleTest();
         if (!clearingHistory.isEmpty()) return T.serviceWaitHistoryCleanup();
         if (ble != null && ble.pending() != null) return T.serviceWaitScooterChange();
-        ShizukuCaptureClient capture = ShizukuCaptureClient.get(this);
-        if (capture.busy || capture.pendingCleanup()) return T.serviceFinishOwnerSetup();
+        if (!StoreBuild.PLAY) {
+            ShizukuCaptureClient capture = ShizukuCaptureClient.get(this);
+            if (capture.busy || capture.pendingCleanup()) return T.serviceFinishOwnerSetup();
+        }
         if (getSharedPreferences("pending_documents", MODE_PRIVATE).contains("path")) return T.serviceFinishExport();
         if (new File(getFilesDir(), "pending-owner-import.json").exists()
                 || new File(getFilesDir(), "pending-owner-import.tmp").exists()) return T.serviceFinishOwnerImport();

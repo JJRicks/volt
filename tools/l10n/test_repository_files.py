@@ -90,10 +90,15 @@ class RepositoryFilesTest(unittest.TestCase):
 
     def test_a_release_build_runs_the_strict_ship_check_first(self):
         script = l10nlib.read_text(os.path.join(ROOT, "build.sh"))
-        body = script[script.index("navee_build_app() {"):]
-        guard = body.index('if [[ "${VOLT_RELEASE:-}" == 1 ]]; then\n        navee_release_translations\n')
-        self.assertLess(body.index('version_name="$(navee_version_name)"'), guard, "after the clean-tree check")
-        self.assertLess(guard, body.index("gen_catalog.py"), "before anything is compiled")
+        # The catalog is generated in navee_generate_sources, which both builds (the GitHub APK, the Play bundle) call.
+        generate = script[script.index("navee_generate_sources() {"):]
+        self.assertIn("gen_catalog.py", generate[:generate.index("\n}\n")])
+        for build in ("navee_build_app() {", "navee_build_play() {"):
+            body = script[script.index(build):]
+            body = body[:body.index("\n}\n")]
+            guard = body.index('if [[ "${VOLT_RELEASE:-}" == 1 ]]; then\n        navee_release_translations\n')
+            self.assertLess(body.index('version_name="$(navee_version_name)"'), guard, build + " after the clean-tree check")
+            self.assertLess(guard, body.index("navee_generate_sources"), build + " before anything is compiled")
 
     def test_pseudo_build_repairs_aapts_text_before_the_round_trip(self):
         script = l10nlib.read_text(os.path.join(ROOT, "build.sh"))

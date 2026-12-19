@@ -90,13 +90,16 @@ public final class SetupWaysTest {
             expect(SetupWays.rank(g, "yes", navee, (kit & 1) != 0, (kit & 2) != 0, true), hasKey);
     }
 
-    /** Play (no build tonight; the ranking is ready for one): the website then a typed key, never Shizuku or the helper. */
+    /**
+     * Play: never Shizuku or the helper. A rider keeping the NAVEE app gets the copy route first, saying what it needs, never
+     * a typed key they don't have (a typed key leads only for a rider who has one).
+     */
     private static void playBuild() {
         SetupWays.Build p = SetupWays.Build.PLAY;
         require(SetupWays.offered(p).equals(Arrays.asList("webadb", "new_key", "restore", "backup", "identity", "account")), "Play's routes");
-        expect(SetupWays.rank(p, "no", "keep", true, true, true), "best [webadb, identity] other [new_key(ONLY_WITHOUT_NAVEE), restore, backup, account]");
+        expect(SetupWays.rank(p, "no", "keep", true, true, true), "best [webadb] other [new_key(ONLY_WITHOUT_NAVEE), restore, backup, identity, account]");
         expect(SetupWays.rank(p, "no", "keep", false, false, true),
-                "best [identity] other [webadb(NEEDS_COMPUTER_CABLE), new_key(ONLY_WITHOUT_NAVEE), restore, backup, account]");
+                "best [webadb(NEEDS_COMPUTER_CABLE)] other [new_key(ONLY_WITHOUT_NAVEE), restore, backup, identity, account]");
         expect(SetupWays.rank(p, "no", "volt_only", true, true, false), "best [new_key] other [webadb(KEEPS_NAVEE), restore, backup, identity, account] note");
         expect(SetupWays.rank(p, "yes", null, false, false, false), "best [restore, backup, identity, account] other [webadb, new_key]");
     }
@@ -155,7 +158,7 @@ public final class SetupWaysTest {
         expect(SetupWays.rank(g, "no", "volt_only", false, false, false, true),
                 "best [webadb(NEEDS_COMPUTER_CABLE), capture(NEEDS_COMPUTER_CABLE)] other [shizuku(NEEDS_ANDROID_11), new_key, restore, backup, identity, account]");
         expect(SetupWays.rank(SetupWays.Build.PLAY, "no", "volt_only", false, false, true, true),
-                "best [identity] other [webadb(NEEDS_COMPUTER_CABLE), new_key, restore, backup, account]");
+                "best [webadb(NEEDS_COMPUTER_CABLE)] other [new_key, restore, backup, identity, account]");
         for (SetupWays.Build build : SetupWays.Build.values()) for (String have : HAVES) for (String navee : NAVEES) {
             SetupWays.Ranking r = SetupWays.rank(build, have, navee, true, true, true, true);
             require(!r.first().equals(SetupWays.NEW_KEY) && !r.removeFromNaveeFirst && r.routes().contains(SetupWays.NEW_KEY),

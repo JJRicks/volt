@@ -13,6 +13,7 @@ navee_load_config() {
     local name index value
     local names=(NAVEE_BUILD_DIR NAVEE_KEY_DIR NAVEE_APK_PATH
         NAVEE_SIGNING_KEYSTORE NAVEE_SIGNING_ALIAS NAVEE_SIGNING_PASSWORD
+        VOLT_STORE VOLT_AAB_PATH VOLT_UPLOAD_KEYSTORE VOLT_UPLOAD_ALIAS VOLT_UPLOAD_PASSWORD
         JAVA_HOME ANDROID_SDK_ROOT ANDROID_HOME)
     local saved_names=() saved_values=()
     for name in "${names[@]}"; do
@@ -31,7 +32,8 @@ navee_load_config() {
     NAVEE_BUILD_DIR="${NAVEE_BUILD_DIR:-$APP_DIR/.local/build}"
     NAVEE_KEY_DIR="${NAVEE_KEY_DIR:-$APP_DIR/.local/keys}"
     NAVEE_APK_PATH="${NAVEE_APK_PATH:-$APP_DIR/dist/volt.apk}"
-    for name in NAVEE_BUILD_DIR NAVEE_KEY_DIR NAVEE_APK_PATH; do
+    VOLT_AAB_PATH="${VOLT_AAB_PATH:-$APP_DIR/dist/volt-play.aab}"
+    for name in NAVEE_BUILD_DIR NAVEE_KEY_DIR NAVEE_APK_PATH VOLT_AAB_PATH; do
         value="${!name}"
         if [[ "$value" != /* ]]; then
             printf -v "$name" '%s' "$APP_DIR/$value"
@@ -40,9 +42,24 @@ navee_load_config() {
     if [[ -n "${NAVEE_SIGNING_KEYSTORE:-}" && "$NAVEE_SIGNING_KEYSTORE" != /* ]]; then
         NAVEE_SIGNING_KEYSTORE="$APP_DIR/$NAVEE_SIGNING_KEYSTORE"
     fi
+    if [[ -n "${VOLT_UPLOAD_KEYSTORE:-}" && "$VOLT_UPLOAD_KEYSTORE" != /* ]]; then
+        VOLT_UPLOAD_KEYSTORE="$APP_DIR/$VOLT_UPLOAD_KEYSTORE"
+    fi
     BUILD_DIR="$NAVEE_BUILD_DIR/volt"
     KEY_DIR="$NAVEE_KEY_DIR"
     APK_PATH="$NAVEE_APK_PATH"
+    AAB_PATH="$VOLT_AAB_PATH"
+}
+
+# The store a build is for (VOLT_STORE): unset or empty for the GitHub build (dist/volt.apk, the default), "play" for
+# the Google Play bundle (dist/volt-play.aab; docs/play-build.md). Anything else is refused, so a typo never builds the
+# other one.
+navee_store() {
+    case "${VOLT_STORE:-}" in
+        '') echo github ;;
+        play) echo play ;;
+        *) echo "VOLT_STORE must be play, or unset for the GitHub build; got: $VOLT_STORE" >&2; return 1 ;;
+    esac
 }
 
 navee_find_sdk() {
@@ -226,7 +243,9 @@ navee_build_changes() {
     local all
     all="$(git -C "$APP_DIR" status --porcelain --untracked-files=all 2>/dev/null)" || return 1
     [[ -z "$all" ]] || printf '%s\n' "$all"
-    python3 -I - "$APP_DIR" <<'PYINPUTS'
+    local store
+    store="$(navee_store)" || return 1
+    python3 -I - "$APP_DIR" "$store" <<'PYINPUTS'
 import os, subprocess, sys
 root = sys.argv[1]
 def git(*args, data=None):
@@ -237,6 +256,10 @@ RULES = (('src/', lambda rel: rel.endswith('.java')), ('aidl/', lambda rel: rel.
          ('res/', lambda rel: not aapt_skips(rel)), ('licenses/', lambda rel: not aapt_skips(rel)),
          ('tools/l10n/', lambda rel: rel.endswith('.py')), ('l10n/lang/', lambda rel: True))
 SINGLE = ('AndroidManifest.xml', 'build.sh', 'CHANGELOG.md', 'setup/owner-capture-guard.sh', 'setup/shizuku-dependencies.py')
+if sys.argv[2] == 'play':
+    # The Play bundle's own inputs: Volt's drawings, its build steps and bundle settings, and the pinned bundletool.
+    RULES += (('store-art/res/', lambda rel: not aapt_skips(rel)), ('tools/play/', lambda rel: rel.endswith(('.py', '.json'))))
+    SINGLE += ('setup/bundletool.py',)
 def is_input(rel):
     return rel in SINGLE or any(rel.startswith(top) and keep(rel) for top, keep in RULES)
 head = {}
@@ -346,6 +369,57 @@ else:
 PYNOTES
 }
 
+# The Java the app compiles besides src/: the capture helper's guard script, the AIDL interfaces and the text catalog
+# (T and M, when localization is active). Sets DEP_CLASSPATH and DEP_JARS, the pinned Shizuku jars javac compiles against.
+navee_generate_sources() {
+    python3 - "$APP_DIR/setup/owner-capture-guard.sh" "$BUILD_DIR/generated" <<'PYGUARD'
+import json, pathlib, sys
+script = pathlib.Path(sys.argv[1]).read_text()
+target = pathlib.Path(sys.argv[2]) / "com/jjricks/volt/OwnerCaptureGuardScript.java"
+target.parent.mkdir(parents=True, exist_ok=True)
+target.write_text("package com.jjricks.volt; final class OwnerCaptureGuardScript { static final String TEXT = " + json.dumps(script) + "; }\n")
+PYGUARD
+    python3 "$APP_DIR/setup/shizuku-dependencies.py" --prepare "$BUILD_DIR/dependencies"
+    local dep source_file
+    DEP_CLASSPATH=""
+    DEP_JARS=()
+    for dep in "$BUILD_DIR/dependencies/aidl-13.1.5.jar" "$BUILD_DIR/dependencies/annotation-1.3.0.jar" \
+            "$BUILD_DIR/dependencies/api-13.1.5.jar" "$BUILD_DIR/dependencies/provider-13.1.5.jar" \
+            "$BUILD_DIR/dependencies/shared-13.1.5.jar"; do
+        DEP_CLASSPATH="$DEP_CLASSPATH:$dep"
+        DEP_JARS+=("$dep")
+    done
+    for source_file in "$APP_DIR"/aidl/com/jjricks/volt/*.aidl; do
+        "$BUILD_TOOLS/aidl" -I"$APP_DIR/aidl" -p"$SDK_DIR/platforms/android-36/framework.aidl" \
+            -o"$BUILD_DIR/generated" "$source_file"
+    done
+
+    if navee_l10n_active; then
+        python3 "$APP_DIR/tools/l10n/gen_catalog.py" --android --res "$APP_DIR/res" --lang "$APP_DIR/l10n/lang" \
+            --out "$BUILD_DIR/generated" --tsv "$BUILD_DIR/l10n/en.expected.tsv"
+    fi
+}
+
+# javac over src/ and generated/, into compiled.jar. $1, a file under src/, is left out: the Play bundle's StoreBuild.java
+# in generated/ takes its place.
+navee_compile_java() {
+    local skip="${1:-}" source_file
+    # javac argument files support quoted paths, including spaces in source paths.
+    : > "$BUILD_DIR/sources.txt"
+    while IFS= read -r -d '' source_file; do
+        if [[ -n "$skip" && "$source_file" == "$skip" ]]; then continue; fi
+        printf '"%s"\n' "$source_file" >> "$BUILD_DIR/sources.txt"
+    done < <(find "$APP_DIR/src" "$BUILD_DIR/generated" -type f -name '*.java' -print0)
+    [[ -f "$APP_DIR/src/com/jjricks/volt/MainActivity.java" ]] || {
+        echo "MainActivity.java is missing from src/com/jjricks/volt/." >&2
+        return 1
+    }
+    javac --release 8 -encoding UTF-8 \
+        -classpath "$ANDROID_JAR:$BUILD_TOOLS/core-lambda-stubs.jar$DEP_CLASSPATH" \
+        -d "$BUILD_DIR/classes" "@$BUILD_DIR/sources.txt"
+    jar cf "$BUILD_DIR/compiled.jar" -C "$BUILD_DIR/classes" .
+}
+
 navee_build_app() {
     navee_find_sdk
     navee_find_java
@@ -360,53 +434,16 @@ navee_build_app() {
         "$BUILD_DIR/l10n" "$BUILD_DIR/pseudo" "$BUILD_DIR/assets"
     mkdir -p "$BUILD_DIR/generated" "$BUILD_DIR/classes" "$BUILD_DIR/dex"
     navee_stage_assets
-
-    python3 - "$APP_DIR/setup/owner-capture-guard.sh" "$BUILD_DIR/generated" <<'PYGUARD'
-import json, pathlib, sys
-script = pathlib.Path(sys.argv[1]).read_text()
-target = pathlib.Path(sys.argv[2]) / "com/jjricks/volt/OwnerCaptureGuardScript.java"
-target.parent.mkdir(parents=True, exist_ok=True)
-target.write_text("package com.jjricks.volt; final class OwnerCaptureGuardScript { static final String TEXT = " + json.dumps(script) + "; }\n")
-PYGUARD
-    python3 "$APP_DIR/setup/shizuku-dependencies.py" --prepare "$BUILD_DIR/dependencies"
-    local dep_classpath="" dep
-    local dep_jars=()
-    for dep in "$BUILD_DIR/dependencies/aidl-13.1.5.jar" "$BUILD_DIR/dependencies/annotation-1.3.0.jar" \
-            "$BUILD_DIR/dependencies/api-13.1.5.jar" "$BUILD_DIR/dependencies/provider-13.1.5.jar" \
-            "$BUILD_DIR/dependencies/shared-13.1.5.jar"; do
-        dep_classpath="$dep_classpath:$dep"
-        dep_jars+=("$dep")
-    done
-    for source_file in "$APP_DIR"/aidl/com/jjricks/volt/*.aidl; do
-        "$BUILD_TOOLS/aidl" -I"$APP_DIR/aidl" -p"$SDK_DIR/platforms/android-36/framework.aidl" \
-            -o"$BUILD_DIR/generated" "$source_file"
-    done
-
-    if navee_l10n_active; then
-        python3 "$APP_DIR/tools/l10n/gen_catalog.py" --android --res "$APP_DIR/res" --lang "$APP_DIR/l10n/lang" \
-            --out "$BUILD_DIR/generated" --tsv "$BUILD_DIR/l10n/en.expected.tsv"
-    fi
+    navee_generate_sources
 
     "$BUILD_TOOLS/aapt" package -f -m --version-name "$version_name" --replace-version \
         -M "$APP_DIR/AndroidManifest.xml" -S "$APP_DIR/res" -A "$BUILD_DIR/assets" -I "$ANDROID_JAR" \
         -J "$BUILD_DIR/generated" -F "$BUILD_DIR/resources.apk"
     navee_l10n_roundtrip "$BUILD_DIR/resources.apk"
 
-    # javac argument files support quoted paths, including spaces in source paths.
-    : > "$BUILD_DIR/sources.txt"
-    while IFS= read -r -d '' source_file; do
-        printf '"%s"\n' "$source_file" >> "$BUILD_DIR/sources.txt"
-    done < <(find "$APP_DIR/src" "$BUILD_DIR/generated" -type f -name '*.java' -print0)
-    [[ -f "$APP_DIR/src/com/jjricks/volt/MainActivity.java" ]] || {
-        echo "MainActivity.java is missing from src/com/jjricks/volt/." >&2
-        return 1
-    }
-    javac --release 8 -encoding UTF-8 \
-        -classpath "$ANDROID_JAR:$BUILD_TOOLS/core-lambda-stubs.jar$dep_classpath" \
-        -d "$BUILD_DIR/classes" "@$BUILD_DIR/sources.txt"
-    jar cf "$BUILD_DIR/compiled.jar" -C "$BUILD_DIR/classes" .
+    navee_compile_java
     "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --min-api 26 \
-        --output "$BUILD_DIR/dex" "$BUILD_DIR/compiled.jar" "${dep_jars[@]}"
+        --output "$BUILD_DIR/dex" "$BUILD_DIR/compiled.jar" "${DEP_JARS[@]}"
     cp "$BUILD_DIR/resources.apk" "$BUILD_DIR/unsigned.apk"
     zip -q -j "$BUILD_DIR/unsigned.apk" "$BUILD_DIR"/dex/classes*.dex
     "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$BUILD_DIR/unsigned.apk" "$BUILD_DIR/aligned.apk"
@@ -429,7 +466,86 @@ PYGUARD
     fi
 }
 
+# The Play upload key (VOLT_UPLOAD_KEYSTORE, VOLT_UPLOAD_ALIAS and VOLT_UPLOAD_PASSWORD, as NAVEE_SIGNING_* name the APK's
+# key): Play checks it on each upload, and Play App Signing signs what phones install. All three are required; the
+# bundle is never signed with the APK's key or a generated one.
+navee_load_upload_identity() {
+    [[ -n "${VOLT_UPLOAD_KEYSTORE:-}" && -n "${VOLT_UPLOAD_ALIAS:-}" && -n "${VOLT_UPLOAD_PASSWORD:-}" ]] || {
+        echo "The Play bundle is signed with its upload key: set VOLT_UPLOAD_KEYSTORE, VOLT_UPLOAD_ALIAS and VOLT_UPLOAD_PASSWORD (docs/play-build.md)." >&2
+        return 1
+    }
+    [[ -f "$VOLT_UPLOAD_KEYSTORE" ]] || { echo "The upload keystore does not exist." >&2; return 1; }
+    export VOLT_UPLOAD_PASSWORD
+}
+
+# The Google Play bundle (VOLT_STORE=play; docs/play-build.md): the same sources, text and version as the GitHub APK,
+# less what Play's policies don't allow. tools/play/play_build.py makes its manifest (no Shizuku entries, no <queries>,
+# no update job), its resources (Volt's drawings, store-art/, for every product photo) and its classes (StoreBuild.PLAY
+# true; Shizuku key capture and the Shizuku library left out, and checked gone). aapt2 links the resources in the
+# bundle's protobuf format; bundletool (setup/bundletool.py, pinned) makes the bundle from the base module, keeping
+# every language in every install (tools/play/BundleConfig.json: Volt has its own language picker); jarsigner signs it
+# with the upload key. It never writes the GitHub APK or its build folder.
+navee_build_play() {
+    navee_find_sdk
+    navee_find_java
+    local aapt2="$BUILD_TOOLS/aapt2" version_name bundletool play_tool="$APP_DIR/tools/play/play_build.py" play verified
+    [[ -f "$aapt2" ]] || { echo "Missing installed SDK file: $aapt2" >&2; return 1; }
+    command -v jarsigner >/dev/null 2>&1 || { echo "The JDK's jarsigner is missing." >&2; return 1; }
+    [[ "${VOLT_PSEUDO_LOCALES:-}" != 1 ]] || {
+        echo "VOLT_PSEUDO_LOCALES is the GitHub build's layout check; the Play bundle never carries pseudo-locales." >&2
+        return 1
+    }
+    version_name="$(navee_version_name)"
+    echo "versionName: $version_name (Google Play bundle)"
+    if [[ "${VOLT_RELEASE:-}" == 1 ]]; then
+        navee_release_translations
+    fi
+    bundletool="$(python3 "$APP_DIR/setup/bundletool.py" --path)"
+    navee_load_upload_identity
+    BUILD_DIR="$NAVEE_BUILD_DIR/volt-play"
+    play="$BUILD_DIR/play"
+    mkdir -p "$BUILD_DIR" "$(dirname -- "$AAB_PATH")"
+    rm -rf -- "$BUILD_DIR/generated" "$BUILD_DIR/classes" "$BUILD_DIR/kept" "$BUILD_DIR/dex" "$BUILD_DIR/dependencies" \
+        "$BUILD_DIR/l10n" "$BUILD_DIR/assets" "$play"
+    mkdir -p "$BUILD_DIR/generated" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$play"
+    navee_stage_assets
+    python3 "$play_tool" assets --dir "$BUILD_DIR/assets"
+    python3 "$play_tool" manifest --in "$APP_DIR/AndroidManifest.xml" --out "$play/AndroidManifest.xml"
+    python3 "$play_tool" res --res "$APP_DIR/res" --art "$APP_DIR/store-art/res" --out "$play/res"
+    python3 "$play_tool" store-build --src "$APP_DIR/src/com/jjricks/volt/StoreBuild.java" \
+        --out "$BUILD_DIR/generated/com/jjricks/volt/StoreBuild.java"
+    navee_generate_sources
+
+    "$aapt2" compile --dir "$play/res" -o "$play/res.zip"
+    "$aapt2" link --proto-format -o "$play/proto.apk" -I "$ANDROID_JAR" --manifest "$play/AndroidManifest.xml" \
+        -A "$BUILD_DIR/assets" --java "$BUILD_DIR/generated" --version-name "$version_name" --replace-version \
+        "$play/res.zip"
+    # The same resources in the APK format, for the checks the GitHub APK gets: the English is the catalog's (G3), and
+    # no pseudo-locale or English-overriding configuration ships.
+    "$aapt2" convert --output-format binary -o "$play/binary.apk" "$play/proto.apk"
+    navee_l10n_roundtrip "$play/binary.apk"
+    navee_release_guard "$play/binary.apk"
+
+    navee_compile_java "$APP_DIR/src/com/jjricks/volt/StoreBuild.java"
+    python3 "$play_tool" classes --classes "$BUILD_DIR/classes" --out "$BUILD_DIR/kept"
+    jar cf "$BUILD_DIR/kept.jar" -C "$BUILD_DIR/kept" .
+    # The Shizuku jars stay out: no kept class names them (checked above).
+    "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --min-api 26 --output "$BUILD_DIR/dex" "$BUILD_DIR/kept.jar"
+    python3 "$play_tool" module --apk "$play/proto.apk" --dex "$BUILD_DIR/dex" --out "$play/base.zip"
+    java -jar "$bundletool" build-bundle --modules="$play/base.zip" --output="$play/unsigned.aab" \
+        --config="$APP_DIR/tools/play/BundleConfig.json"
+    # English output on any JDK locale: the check below reads jarsigner's "jar verified." line.
+    jarsigner -J-Duser.language=en -J-Duser.country=US -keystore "$VOLT_UPLOAD_KEYSTORE" -storepass:env VOLT_UPLOAD_PASSWORD -keypass:env VOLT_UPLOAD_PASSWORD \
+        -signedjar "$play/signed.aab" "$play/unsigned.aab" "$VOLT_UPLOAD_ALIAS" >/dev/null
+    verified="$(jarsigner -J-Duser.language=en -J-Duser.country=US -verify "$play/signed.aab")"
+    grep -q '^jar verified\.' <<<"$verified" || { echo "$verified" >&2; echo "The bundle's signature did not verify." >&2; return 1; }
+    java -jar "$bundletool" validate --bundle="$play/signed.aab" >/dev/null
+    mv -f -- "$play/signed.aab" "$AAB_PATH"
+    echo "Built and verified: $AAB_PATH (signed with the upload key; Play makes the APKs phones install)"
+}
+
 navee_load_config
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    navee_build_app
+    store="$(navee_store)" || exit 1
+    if [[ "$store" == play ]]; then navee_build_play; else navee_build_app; fi
 fi

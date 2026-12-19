@@ -350,6 +350,8 @@ final class HubSearch {
         List<String> tags = new ArrayList<>(java.util.Arrays.asList(HubSearchTables.SETTINGS));
         tags.addAll(java.util.Arrays.asList(HubSearchTables.SCREEN_NAMED_SETTINGS));
         for (String tag : tags) {
+            // The Play build has no automatic update check (StoreBuild.PLAY; More › Updates).
+            if (StoreBuild.PLAY && HubSearchTables.SETTING_UPDATE_AUTO.equals(tag)) continue;
             Msg title = HubText.settingTitle(tag);
             CharSequence shown = title != null ? title : gates == null ? null : gates.settingTitle(tag);
             String page = HubSearchTables.settingPage(tag);

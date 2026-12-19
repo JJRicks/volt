@@ -63,6 +63,22 @@ final class ChargeFolded {
     static Model[] all() { return ALL.clone(); }
 
     /**
+     * The drawings' tyre rows where they differ from the photos' (store-art/tools/measure-geometry.py, Dec 9 2026; the
+     * iPhone's ScooterArt.swift holds the same three). Each drawing has its photo's file name and size.
+     */
+    private static final String[] DRAWING_KEYS = {"st3pro", "n65i", "n65iii"};
+    private static final int[] DRAWING_TYRE_Y = {471, 350, 521};
+
+    /** The model's folded picture in the bundled set: the photos (GitHub builds), or Volt's drawings (store builds). */
+    static Model forKey(String key, boolean drawings) {
+        Model m = forKey(key);
+        if (m == null || !drawings) return m;
+        for (int i = 0; i < DRAWING_KEYS.length; i++)
+            if (DRAWING_KEYS[i].equals(m.key)) return new Model(m.key, m.width, m.height, DRAWING_TYRE_Y[i]);
+        return m;
+    }
+
+    /**
      * The picture at {@code share} of its full size (ChargePictureFit.Fit.boxShare: the reference box against the one
      * the width allows), so it grows and shrinks with the wire picture's box: {@link #WIDTH_SHARE} of the width times
      * the share, centred, its tyres at {@code floor}.

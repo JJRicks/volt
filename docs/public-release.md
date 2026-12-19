@@ -71,7 +71,7 @@ private, and neither a 1.0 release nor a website deployment is part of this prep
 | Model catalog photos (38 files, every other scooter in NAVEE's model catalog, including the N65i, ST3 Pro, GT5 Max, GT3 Max, XT5 Pro and XT5 Ultra) | NAVEE front three-quarter product images supplied by the maintainer on 17 November 2026 from the manufacturer's model catalog; placeholders; redistribution permission is not established; separate from the MIT source license |
 | Charging pictures (UT5 MAX, UT5 Ultra X) and folded charging photos | Made from NAVEE marketing renders and contributor-supplied NAVEE product photos; redistribution permission is not established; separate from the MIT source license |
 | Model catalog folded pictures (10 files: G5 Pro, GT3, GT3 Pro, GT5 Pro, K100 Max, N65i II, V25 Series, V40 Series, XT5 Max, XT5 Pro) | NAVEE folded side-view product images supplied by the maintainer on 17 November 2026 from the manufacturer's model catalog; placeholders; redistribution permission is not established; separate from the MIT source license |
-| Volt's scooter drawings (57 files in `store-art/`) | Original illustrations drawn for Volt (no photo pixels, NAVEE wordmarks or logos); MIT, as part of this repository. Store builds bundle them instead of the NAVEE photos (the iPhone's `VOLT_STORE_ART=1` flavour); the GitHub builds keep the photos |
+| Volt's scooter drawings (57 files in `store-art/`) | Original illustrations drawn for Volt (no photo pixels, NAVEE wordmarks or logos); MIT, as part of this repository. Store builds bundle them instead of the NAVEE photos (the iPhone's `VOLT_STORE_ART=1` flavour, Android's `VOLT_STORE=play` bundle); the GitHub builds keep the photos |
 | Map tiles and data | Provider terms apply; no map data is bundled or relicensed as source |
 
 **Release blocker:** the current `res/drawable-nodpi/ut5max.webp` was obtained
@@ -88,8 +88,8 @@ public distribution, replace each with an appropriately licensed original or
 obtain verified permission.
 The iPhone's store flavour already does (`VOLT_STORE_ART=1`,
 [store-art/README.md](../store-art/README.md)): it bundles Volt's own drawings and
-none of these photos. Android's Play build will use the same drawings; the GitHub
-builds still carry the photos.
+none of these photos. Android's Play bundle (`VOLT_STORE=play`, [play-build.md](play-build.md))
+carries the same drawings and no photo; the GitHub builds still carry the photos.
 Update the source asset, APK, screenshots and notices together. Older Git tags,
 PR refs and release downloads also contain the placeholder; decide how to remove
 or obtain permission for those copies before exposing the existing history.
