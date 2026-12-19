@@ -337,6 +337,7 @@
     <string name="more_about_your_data" volt:src="bff068be8607335f2e381f25fe22f5632c537e5e">Din data</string>
     <string name="more_about_data_note" volt:src="c98d3e9202d1b276d52fccbfd99f0106616db70b">All data stannar på den här telefonen. Säkerhetskopiering och återställning finns i Inställningar.</string>
     <string name="more_about_online_map" volt:src="1a751189b102df124580ebe64eaae2545a1cd4e0">Onlinekarta</string>
+    <string name="more_about_privacy_policy" volt:src="81062f739bbc00b2c9bc3c37fe2c4ab67a35a01e">Integritetspolicy</string>
     <string name="more_about_activity" volt:src="4bd368f28de01f04ce96ffa9ef018cace5a5190e">Anslutningsaktivitet</string>
     <string name="more_about_licenses" volt:src="f002815c4d16354e71ab0a1d8b263a34c05dac0e">Licenser och erkännanden</string>
     <string name="more_about_connect" volt:src="abd864e29cbef410bdc078552ce25130279e1592">Anslut till vald elsparkcykel</string>
