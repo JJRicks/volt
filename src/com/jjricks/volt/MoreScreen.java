@@ -2837,7 +2837,7 @@ public final class MoreScreen implements AppScreen {
      * Volt's privacy policy page (Google Play's User Data policy wants it linked inside the app). The About & permissions
      * row that opens it, and its name, come in the feature-text step that follows this one.
      */
-    static final String PRIVACY_POLICY_URL = "https://volt.jjricks.com/privacy.html";
+    static final String PRIVACY_POLICY_URL = "https://volt.jjricks.com/privacy/";
 
     private void privacy() {
         LinearLayout c = ui.card();
