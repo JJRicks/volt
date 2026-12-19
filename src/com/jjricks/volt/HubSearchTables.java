@@ -264,6 +264,18 @@ final class HubSearchTables {
      * charge records, on one Android version, while disconnected) keeps its words in pageOwnWords instead.
      */
     static String[] pageRows(String page) {
+        String[] listed = listedPageRows(page);
+        if (!HubPages.SETTINGS_ABOUT.equals(page)) return listed;
+        // Privacy policy, added after this table's English was frozen: its title is the catalog's English, after
+        // Notifications, one for one with HubText.pageRowTitles (the iPhone's table takes it from its catalog too).
+        String[] rows = new String[listed.length + 1];
+        System.arraycopy(listed, 0, rows, 0, 3);
+        rows[3] = M.moreAboutPrivacyPolicy().english();
+        System.arraycopy(listed, 3, rows, 4, listed.length - 3);
+        return rows;
+    }
+    /** pageRows as this table lists them, before the rows whose titles come from the catalog. */
+    private static String[] listedPageRows(String page) {
         if (page == null) return new String[0];
         switch (page) {
             case HubPages.RIDE_RIDES: return new String[] {"Compare two rides"};
