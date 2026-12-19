@@ -258,7 +258,7 @@ RULES = (('src/', lambda rel: rel.endswith('.java')), ('aidl/', lambda rel: rel.
 SINGLE = ('AndroidManifest.xml', 'build.sh', 'CHANGELOG.md', 'setup/owner-capture-guard.sh', 'setup/shizuku-dependencies.py')
 if sys.argv[2] == 'play':
     # The Play bundle's own inputs: Volt's drawings, its build steps and bundle settings, and the pinned bundletool.
-    RULES += (('store-art/res/', lambda rel: not aapt_skips(rel)), ('tools/play/', lambda rel: True))
+    RULES += (('store-art/res/', lambda rel: not aapt_skips(rel)), ('tools/play/', lambda rel: rel.endswith(('.py', '.json'))))
     SINGLE += ('setup/bundletool.py',)
 def is_input(rel):
     return rel in SINGLE or any(rel.startswith(top) and keep(rel) for top, keep in RULES)

@@ -14,6 +14,7 @@ import zipfile
 from xml.etree import ElementTree
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True  # no __pycache__ in the source tree: the Play build counts tools/play/ as its input
 sys.path.insert(0, str(ROOT / 'tools' / 'play'))
 sys.path.insert(0, str(ROOT / 'setup'))
 import play_build  # noqa: E402
