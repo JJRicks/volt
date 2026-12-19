@@ -279,16 +279,28 @@ class ModuleTest(unittest.TestCase):
             play_build.module(self.apk(['AndroidManifest.xml', 'resources.pb', 'lib/x86/a.so']), self.dir / 'dex', out)
         with self.assertRaisesRegex(play_build.Refused, 'resources.pb'):
             play_build.module(self.apk(['AndroidManifest.xml']), self.dir / 'dex', out)
+        for word in (b'moe.shizuku.privileged.api', b'Lrikka/shizuku/Shizuku;', b'Lmoe/shizuku/server/IShizukuService;'):
+            (self.dir / 'dex' / 'classes.dex').write_bytes(b'dex\0' + word + b'\0')
+            with self.assertRaisesRegex(play_build.Refused, 'classes.dex still holds'):
+                play_build.module(self.apk(['AndroidManifest.xml', 'resources.pb']), self.dir / 'dex', out)
+        (self.dir / 'dex' / 'classes.dex').write_bytes(b'dex\0onboardingOpenShizuku\0')
+        play_build.module(self.apk(['AndroidManifest.xml', 'resources.pb']), self.dir / 'dex', out)
         (self.dir / 'dex' / 'classes.dex').unlink()
         with self.assertRaisesRegex(play_build.Refused, 'no classes.dex'):
             play_build.module(self.apk(['AndroidManifest.xml', 'resources.pb']), self.dir / 'dex', out)
 
 
-def bash(script, **env):
+def bash(script, local_env=None, **env):
+    """Runs script after sourcing a copy of build.sh in a temporary folder, so this checkout's own local-build.env (if
+    any) is never read; local_env, if given, is that folder's local-build.env."""
     full = dict((k, v) for k, v in os.environ.items() if not k.startswith(('VOLT_', 'NAVEE_')))
     full.update(env)
-    return subprocess.run(['bash', '-c', 'source "$1/build.sh"; ' + script, '_', str(ROOT)], env=full,
-                          capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as folder:
+        shutil.copyfile(ROOT / 'build.sh', pathlib.Path(folder) / 'build.sh')
+        if local_env is not None:
+            (pathlib.Path(folder) / 'local-build.env').write_text(local_env, encoding='utf-8')
+        return subprocess.run(['bash', '-c', 'source "$1/build.sh"; ' + script, '_', folder], env=full,
+                              capture_output=True, text=True)
 
 
 class BuildScriptTest(unittest.TestCase):
@@ -300,6 +312,15 @@ class BuildScriptTest(unittest.TestCase):
             result = bash('navee_store', VOLT_STORE=value)
             self.assertNotEqual(result.returncode, 0, value)
             self.assertIn('VOLT_STORE must be play', result.stderr)
+
+    def test_the_environment_beats_local_build_env(self):
+        local = 'VOLT_STORE=play\n'
+        self.assertEqual(bash('navee_store', local_env=local).stdout.strip(), 'play')
+        self.assertEqual(bash('navee_store', local_env=local, VOLT_STORE='').stdout.strip(), 'github')
+        self.assertEqual(bash('navee_store', local_env='VOLT_STORE=\n', VOLT_STORE='play').stdout.strip(), 'play')
+        result = bash('navee_load_upload_identity', local_env='VOLT_UPLOAD_ALIAS=from-file\n', VOLT_UPLOAD_ALIAS='',
+                      VOLT_UPLOAD_KEYSTORE='/nonexistent.p12', VOLT_UPLOAD_PASSWORD='x')
+        self.assertIn('VOLT_UPLOAD_KEYSTORE, VOLT_UPLOAD_ALIAS and VOLT_UPLOAD_PASSWORD', result.stderr)
 
     def test_the_upload_key_is_required(self):
         with tempfile.NamedTemporaryFile() as keystore:

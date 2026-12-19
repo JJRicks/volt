@@ -57,6 +57,8 @@ CALL_BANS = {
     (PACKAGE + 'MoreScreen', 'checkForUpdates'): ('runUpdateCheck',),
     (PACKAGE + 'UpdateCheckJob', 'sync'): ('schedule',),
 }
+# Text no Play dex may hold, in either spelling (a class descriptor or a package name): Shizuku's packages.
+DEX_FORBIDDEN = (b'moe.shizuku', b'moe/shizuku', b'rikka.shizuku', b'rikka/shizuku')
 # Licence texts (licenses/) of libraries the bundle leaves out.
 DROPPED_LICENCES = ('Shizuku-MIT.txt', 'AndroidX-Apache-2.0.txt')
 PHOTOS = 'drawable-nodpi'
@@ -316,6 +318,11 @@ def module(apk, dex, out):
     dexes = sorted(pathlib.Path(dex).glob('classes*.dex'))
     if not dexes:
         raise Refused('no classes.dex in %s' % dex)
+    for path in dexes:
+        data = path.read_bytes()
+        found = [word.decode() for word in DEX_FORBIDDEN if word in data]
+        if found:
+            raise Refused('%s still holds %s' % (path.name, ', '.join(found)))
     names = set()
     with zipfile.ZipFile(apk) as source, zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as target:
         for info in source.infolist():

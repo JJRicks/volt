@@ -126,7 +126,6 @@ final class SetupWays {
                 if (!offered.contains(r)) continue;
                 if (r.equals(SHIZUKU) ? android11 : kit) best.add(new Way(r, Detail.USUAL));
             }
-            if (build == Build.PLAY) best.add(new Way(TYPED, Detail.USUAL));
             // Nothing this phone and kit can do: the copy routes still lead, saying what they need. Never a new key.
             if (best.isEmpty()) for (String r : COPIES) if (offered.contains(r) && !r.equals(SHIZUKU)) best.add(new Way(r, Detail.NEEDS_COMPUTER_CABLE));
         }

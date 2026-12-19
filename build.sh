@@ -13,7 +13,7 @@ navee_load_config() {
     local name index value
     local names=(NAVEE_BUILD_DIR NAVEE_KEY_DIR NAVEE_APK_PATH
         NAVEE_SIGNING_KEYSTORE NAVEE_SIGNING_ALIAS NAVEE_SIGNING_PASSWORD
-        VOLT_AAB_PATH VOLT_UPLOAD_KEYSTORE VOLT_UPLOAD_ALIAS VOLT_UPLOAD_PASSWORD
+        VOLT_STORE VOLT_AAB_PATH VOLT_UPLOAD_KEYSTORE VOLT_UPLOAD_ALIAS VOLT_UPLOAD_PASSWORD
         JAVA_HOME ANDROID_SDK_ROOT ANDROID_HOME)
     local saved_names=() saved_values=()
     for name in "${names[@]}"; do
@@ -534,9 +534,10 @@ navee_build_play() {
     python3 "$play_tool" module --apk "$play/proto.apk" --dex "$BUILD_DIR/dex" --out "$play/base.zip"
     java -jar "$bundletool" build-bundle --modules="$play/base.zip" --output="$play/unsigned.aab" \
         --config="$APP_DIR/tools/play/BundleConfig.json"
-    jarsigner -keystore "$VOLT_UPLOAD_KEYSTORE" -storepass:env VOLT_UPLOAD_PASSWORD -keypass:env VOLT_UPLOAD_PASSWORD \
+    # English output on any JDK locale: the check below reads jarsigner's "jar verified." line.
+    jarsigner -J-Duser.language=en -J-Duser.country=US -keystore "$VOLT_UPLOAD_KEYSTORE" -storepass:env VOLT_UPLOAD_PASSWORD -keypass:env VOLT_UPLOAD_PASSWORD \
         -signedjar "$play/signed.aab" "$play/unsigned.aab" "$VOLT_UPLOAD_ALIAS" >/dev/null
-    verified="$(jarsigner -verify "$play/signed.aab")"
+    verified="$(jarsigner -J-Duser.language=en -J-Duser.country=US -verify "$play/signed.aab")"
     grep -q '^jar verified\.' <<<"$verified" || { echo "$verified" >&2; echo "The bundle's signature did not verify." >&2; return 1; }
     java -jar "$bundletool" validate --bundle="$play/signed.aab" >/dev/null
     mv -f -- "$play/signed.aab" "$AAB_PATH"

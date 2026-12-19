@@ -75,6 +75,13 @@ public final class PlayBuildTest {
                 for (int kit = 0; kit < 4; kit++) for (boolean a11 : new boolean[]{true, false}) for (boolean refused : new boolean[]{true, false}) {
                     SetupWays.Ranking r = SetupWays.rank(SetupWays.Build.PLAY, have, navee, (kit & 1) != 0, (kit & 2) != 0, a11, refused);
                     require(play.containsAll(r.routes()) && r.routes().size() == play.size(), "Play lists its own routes: " + r.routes());
+                    // A rider without a key is never recommended typing one: a keeper gets the copy route, saying what it needs.
+                    boolean typedBest = false;
+                    for (SetupWays.Way w : r.best) typedBest |= w.route.equals(SetupWays.TYPED);
+                    require(typedBest == SetupWays.HAVE_YES.equals(have), "a typed key leads only for a rider who has one: " + r.routes());
+                    boolean voltOnly = SetupWays.HAVE_NO.equals(have) && SetupWays.NAVEE_VOLT_ONLY.equals(navee) && !refused;
+                    if (!SetupWays.HAVE_YES.equals(have) && !voltOnly)
+                        require(r.first().equals(SetupWays.WEBADB), "without a key, the Chrome and USB route leads on Play: " + r.routes());
                 }
     }
 
