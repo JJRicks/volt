@@ -747,6 +747,8 @@
     <string name="more_about_data_note" volt:screen="About &amp; permissions" volt:purpose="note" volt:safety="privacy">All data stays on this phone. Back up &amp; restore is in Settings.</string>
     <!-- Row: the ride map's online background. -->
     <string name="more_about_online_map" volt:screen="About &amp; permissions" volt:purpose="row" volt:safety="privacy">Online map</string>
+    <!-- Row: opens Volt's privacy policy web page in the browser (Google Play wants it linked inside the app). -->
+    <string name="more_about_privacy_policy" volt:screen="About &amp; permissions" volt:purpose="row">Privacy policy</string>
     <!-- Row: open the connection log. -->
     <string name="more_about_activity" volt:screen="About &amp; permissions" volt:purpose="row">Connection activity</string>
     <!-- Row and dialog title: open-source licences and credits. -->

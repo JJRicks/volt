@@ -279,8 +279,9 @@ final class HubSearchTables {
             case HubPages.SETTINGS: return new String[] {"Appearance"};
             case HubPages.SETTINGS_HOME: return new String[] {"Show charging automatically", "Show the last ride after riding"};
             case HubPages.SETTINGS_SCOOTERS: return new String[] {"Connect automatically", "Stay connected in background", "Telemetry refresh"};
-            case HubPages.SETTINGS_ABOUT: return new String[] {"Nearby devices", "Location", "Notifications", "Online map", "Connection activity",
-                    "Licenses & attribution"};
+            // Privacy policy's English comes from the catalog (a row added after this table's text was frozen), as on the iPhone.
+            case HubPages.SETTINGS_ABOUT: return new String[] {"Nearby devices", "Location", "Notifications", "Online map",
+                    M.moreAboutPrivacyPolicy().english(), "Connection activity", "Licenses & attribution"};
             case HubPages.SETTINGS_DEVELOPER: return new String[] {"Compatibility checker", "Simulate scooter as connected", "Simulated model"};
             default: return new String[0];
         }
