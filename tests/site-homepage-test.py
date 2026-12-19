@@ -3,6 +3,7 @@
 configuration and the live-variant switch. Temporary folders only; no network, server or browser."""
 import hashlib, importlib.machinery, importlib.util, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile, threading, unittest
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 sys.dont_write_bytecode = True  # loading the extensionless switch script must leave no __pycache__ in site/
 APP = Path(__file__).resolve().parents[1]
@@ -38,6 +39,30 @@ def make_tree(root, real_variants=True):
     shutil.copy(APP / 'licenses' / 'Saira-OFL.txt', root / 'licenses')
     shutil.copy(APP / 'AndroidManifest.xml', root)
     return root / 'site'
+
+
+# The folder addresses nginx (site/nginx/volt-homepage.conf) answers with the folder's index.html, each through an exact
+# location of its own (location = / and = /privacy/, and the same under /preview/<name>/). Everywhere else its
+# try_files ($uri, or the preview's /$1/$2) tests for a regular file only, so any other folder address is a 404.
+# NginxConfig.test_folder_addresses_have_their_own_locations ties this list to the configuration.
+INDEX_FOLDERS = ('', 'privacy/')
+
+
+def served_file(live, variants, path):
+    """The file nginx sends for a URL path (no query), from the live variant's folder or, under /preview/<name>/, from
+    variants/<name>; None for a 404 or a redirect (such as /privacy without the slash). Cards are not modelled."""
+    m = re.fullmatch(r'/preview/(%s)/(.*)' % '|'.join(KNOWN), path)
+    if m:
+        root, rest = Path(variants) / m.group(1), m.group(2)
+    elif path.startswith('/preview/') or not path.startswith('/'):
+        return None
+    else:
+        root, rest = Path(live), path[1:]
+    if rest in INDEX_FOLDERS:
+        rest += 'index.html'
+    if rest.endswith('/') or '..' in rest.split('/') or not (root / rest).is_file():
+        return None
+    return root / rest
 
 
 def card(data, ext='.png'):
@@ -131,23 +156,72 @@ class BuildContract(unittest.TestCase):
         self.assertFalse([p for p in (self.dist / 'cards').rglob('*') if p.is_dir()], 'cards/ is flat')
 
     def test_every_variant_serves_the_privacy_policy(self):
-        """Play Console and the apps link to https://volt.jjricks.com/privacy/, so it must be there whichever variant
-        is live, at / and under /preview/<name>/, with the page's own stylesheet and the fonts it names."""
+        """Play Console and the apps link to https://volt.jjricks.com/privacy/, so it must load whichever variant is live,
+        at / and under /preview/<name>/, with every file it links to (stylesheet, fonts, icons, the way home). nginx
+        serves that folder address only through its own location (NginxConfig)."""
         page = (SITE / 'src' / 'privacy' / 'index.html').read_bytes()
         css = (SITE / 'src' / 'privacy' / 'privacy.css').read_bytes()
-        built = sorted(p for p in (self.dist / 'variants').iterdir() if p.is_dir())
+        variants = self.dist / 'variants'
+        built = sorted(p for p in variants.iterdir() if p.is_dir())
         self.assertIn('zz-test', [p.name for p in built])
         for folder in built + [self.dist]:
             self.assertEqual((folder / 'privacy' / 'index.html').read_bytes(), page, folder)
             self.assertEqual((folder / 'privacy' / 'privacy.css').read_bytes(), css, folder)
-            for font in re.findall(r'url\("\.\./(fonts/[a-z-]+\.ttf)"\)', css.decode()):
-                self.assertTrue((folder / font).is_file(), '%s: %s' % (folder, font))
         text = page.decode()
+        links = [u for u in re.findall(r'(?:href|src)="([^"]+)"', text) if not urlsplit(u).scheme and not u.startswith('#')]
+        fonts = re.findall(r'url\("([^"]+)"\)', css.decode())
+        self.assertIn('privacy.css?v=1', links)
+        self.assertIn('../', links, 'the way back to the homepage')
+        self.assertEqual(len(fonts), 3)
+        for name in KNOWN:
+            live = variants / name
+            for base in ('https://volt.jjricks.com/', 'https://volt.jjricks.com/preview/%s/' % name):
+                where = '%s with %s live' % (base, name)
+                address = urljoin(base, 'privacy/')
+                self.assertEqual(served_file(live, variants, urlsplit(address).path).read_bytes(), page, where)
+                self.assertIsNone(served_file(live, variants, urlsplit(address).path.rstrip('/')), 'no slash: a redirect')
+                for link in links:
+                    self.assertTrue(served_file(live, variants, urlsplit(urljoin(address, link)).path), '%s: %s' % (where, link))
+                stylesheet = urljoin(address, 'privacy.css')
+                self.assertEqual(served_file(live, variants, urlsplit(stylesheet).path).read_bytes(), css, where)
+                for font in fonts:
+                    self.assertTrue(served_file(live, variants, urlsplit(urljoin(stylesheet, font)).path), '%s: %s' % (where, font))
         self.assertIn('<link rel="canonical" href="https://volt.jjricks.com/privacy/">', text)
         self.assertIn('Privacy policy', text)
         self.assertIn('mailto:volt-reports@jjricks.com', text, 'Play requires a privacy contact')
         self.assertIn('https://volt.jjricks.com/privacy/', (SITE / 'src' / 'sitemap.xml').read_text())
         self.assertEqual(checker.check_folder(SITE / 'src'), [], 'the policy meets the homepage contract (CSP, relative URLs)')
+
+    def advertised(self):
+        """Every volt.jjricks.com page address the site and the apps hand out: sitemap entries, every built page's
+        canonical link, and https://volt.jjricks.com/ strings in the apps' own sources, not their tests (the privacy
+        policy link, for one)."""
+        urls = set()
+        for sitemap in self.dist.rglob('sitemap.xml'):
+            urls |= set(re.findall(r'<loc>\s*([^<\s]+)\s*</loc>', sitemap.read_text()))
+        for page in self.dist.rglob('*.html'):
+            urls |= set(re.findall(r'<link\s+rel="canonical"\s+href="([^"]+)"', page.read_text()))
+        for pattern in ('src/**/*.java', 'ios/*/Sources/**/*.swift'):
+            for source in APP.glob(pattern):
+                if not any(part.startswith('.') or part == 'DerivedData' for part in source.relative_to(APP).parts):
+                    urls |= set(re.findall(r'"(https://volt\.jjricks\.com/[^"\s]*)"', source.read_text(errors='replace')))
+        return urls
+
+    def test_advertised_addresses_load(self):
+        """An address the sitemap, a canonical link or an app gives out must load whichever variant is live. nginx
+        serves files only, so a folder address (ending in /) needs its own location; see INDEX_FOLDERS."""
+        urls = self.advertised()
+        self.assertIn('https://volt.jjricks.com/', urls)
+        self.assertIn('https://volt.jjricks.com/privacy/', urls)
+        variants = self.dist / 'variants'
+        for url in sorted(urls):
+            parts = urlsplit(url)
+            self.assertEqual((parts.scheme, parts.netloc), ('https', 'volt.jjricks.com'), url)
+            if parts.path.endswith('/'):
+                self.assertIn(parts.path[1:], INDEX_FOLDERS, '%s is a folder address with no nginx location of its own, '
+                              'so it would be a 404: give it one (site/README.md, "Layout") or use a file address' % url)
+            for name in KNOWN:
+                self.assertTrue(served_file(variants / name, variants, parts.path), '%s with %s live' % (url, name))
 
     def test_variant_gets_shared_files_and_keeps_its_own(self):
         out = files(self.dist / 'variants' / 'zz-test')
@@ -482,6 +556,42 @@ class NginxConfig(unittest.TestCase):
         self.assertNotRegex(text, r'etag\s+off|if_modified_since\s+off|add_header\s+(ETag|Last-Modified)')
         self.assertEqual(len(re.findall(r'add_header\s+Cache-Control', text)), 1)
 
+    def test_folder_addresses_have_their_own_locations(self):
+        """try_files $uri (and the preview's /$1/$2) tests for a regular file only and never finds a folder's index.html.
+        So each folder address in INDEX_FOLDERS (the fetch model's list) has an exact location of its own, at / and,
+        placed before the catch-all, under /preview/<name>/, plus a redirect from the address without the slash. They
+        add no headers, so they keep the server's (or /preview/'s) security headers."""
+        directives = lambda children: [w for w, c in children if c is None]
+        exact = {w[2]: c for w, c in self.https if c is not None and w[:2] == ['location', '='] and len(w) == 3}
+        catch_all = [c for w, c in self.https if c is not None and w == ['location', '/']][0]
+        self.assertIn(['try_files', '$uri', '=404'], directives(catch_all), 'the premise: files only')
+        indexed = sorted(path for path, children in exact.items()
+                         if any(w[0] == 'try_files' and w[1].endswith('index.html') for w in directives(children)))
+        self.assertEqual(indexed, sorted('/' + folder for folder in INDEX_FOLDERS))
+        preview = [c for w, c in self.https if c is not None and w == ['location', '^~', '/preview/']][0]
+        nested = [(w[2], c) for w, c in preview if c is not None and w[:2] == ['location', '~']]
+        patterns = [pattern for pattern, _ in nested]
+        names = '(%s)' % '|'.join(KNOWN)
+        generic = patterns.index('^/preview/%s/(.+)$' % names)
+        self.assertIn(['try_files', '/$1/$2', '=404'], directives(nested[generic][1]), 'the premise: files only')
+        for folder in INDEX_FOLDERS:
+            children = exact['/' + folder]
+            self.assertIn(['try_files', '/%sindex.html' % folder, '=404'], directives(children), folder)
+            at = patterns.index('^/preview/%s/%s$' % (names, folder))
+            self.assertLess(at, generic, 'regex locations match in file order: %s must come before the catch-all' % folder)
+            for where, kids, target in (('/' + folder, children, '/%sindex.html' % folder),
+                                        (patterns[at], nested[at][1], '/$1/%sindex.html' % folder)):
+                own = directives(kids)
+                self.assertEqual(own[-2:], [['expires', 'epoch'], ['try_files', target, '=404']], where)
+                self.assertFalse([w for w in own if w[0] == 'add_header'], '%s must inherit the security headers' % where)
+                self.assertIn(['limit_except', 'GET'], [w for w, c in kids if c is not None], where)
+            if folder:
+                bare = folder.rstrip('/')
+                self.assertEqual(directives(exact['/' + bare]), [['return', '308', '/' + folder]], bare)
+                redirect = patterns.index('^/preview/%s/%s$' % (names, bare))
+                self.assertLess(redirect, generic, bare)
+                self.assertEqual(directives(nested[redirect][1]), [['return', '308', '/preview/$1/' + folder]], bare)
+
     def test_cards_are_immutable_and_errors_are_not_cached(self):
         cards = [c for w, c in self.https if w[:2] == ['location', '^~'] and w[2:] == ['/cards/']]
         self.assertEqual(len(cards), 1)
@@ -783,13 +893,24 @@ class DeployRelease(unittest.TestCase):
 
     def fetch(self, url):
         """What nginx (site/nginx/volt-homepage.conf) answers: /cards/ from the card store, /preview/<name>/
-        from the current release's variants, everything else from the live variant."""
+        from the current release's variants, everything else from the live variant. A folder address other than
+        INDEX_FOLDERS is a 404 (FileNotFoundError), as in nginx (served_file)."""
         path = url.split('https://volt.jjricks.com', 1)[1].split('?')[0]
         if path.startswith('/cards/'):
             return (self.home / path.lstrip('/')).read_bytes()
-        m = re.fullmatch(r'/preview/([a-z]+)/(.+)', path)
-        folder = self.home / 'current' / 'variants' / m.group(1) if m else self.home / 'live'
-        return (folder / (m.group(2) if m else path.lstrip('/'))).read_bytes()
+        found = served_file(self.home / 'live', self.home / 'current' / 'variants', path)
+        if found is None:
+            raise FileNotFoundError('404 Not Found: ' + path)
+        return found.read_bytes()
+
+    def test_fetch_serves_files_and_only_the_index_folders(self):
+        self.assertEqual(self.deploy().returncode, 0)
+        self.assertEqual(self.fetch('https://volt.jjricks.com/'), self.contents('new')['variants/refined/index.html'])
+        self.assertEqual(self.fetch('https://volt.jjricks.com/preview/original/'), self.contents('new')['variants/original/index.html'])
+        self.assertEqual(self.fetch('https://volt.jjricks.com/fonts/saira.ttf?v=2'), b'the same font in both')
+        for folder in ('/fonts/', '/fonts', '/preview/refined/fonts/', '/preview/refined', '/preview/zz/'):
+            with self.assertRaises(FileNotFoundError, msg=folder):
+                self.fetch('https://volt.jjricks.com' + folder)
 
     def deploy(self, switch_installed=True, contents=None, umask=None):
         contents = contents or self.contents('new')

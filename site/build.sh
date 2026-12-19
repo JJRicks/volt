@@ -37,7 +37,8 @@ add_common() {
     cp "$repo/res/font/saira_$weight.ttf" "$out/fonts/saira-$weight.ttf"
   done
   # The privacy policy (https://volt.jjricks.com/privacy/), the same in every variant, so it is served
-  # whichever variant is live. Play Console and the apps link to that address.
+  # whichever variant is live. Play Console and the apps link to that address. nginx serves the folder
+  # address through its own location (nginx/volt-homepage.conf), since try_files $uri finds files only.
   mkdir -p "$out/privacy"
   cp "$src/privacy/index.html" "$src/privacy/privacy.css" "$out/privacy/"
   {

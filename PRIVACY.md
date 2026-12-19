@@ -20,8 +20,9 @@ storage:
 | Preferences, widget layouts, saved slots, notes, favorites | Restore your chosen interface |
 | Last-seen parameters and connection/command results | Show stale values and explain connection state |
 | Connected history | Draw local historical charts and estimates |
-| Ride readings and optional location, pressure, and motion samples | Analyze a ride you record |
+| Ride readings, and the phone's samples during a ride: GPS location (when **GPS route** is on and Location is permitted), pressure (whenever the phone has a barometer) and motion (when **Motion sensors** is on; it is on by default) | Analyze a ride you record |
 | Charge samples and a manually selected charger label | Review charging and estimate remaining time |
+| Map tiles you viewed with a basemap on, stored under their zoom and position, so they show which areas you looked at | Draw maps again, also offline. Kept up to the **Map storage limit** in Map settings (100 MB, 250 MB by default, or 1 GB), the tiles viewed longest ago removed first; never backed up. **Clear** in Map settings deletes them |
 | Battery alert choices per scooter, and for the charge in progress its first and highest battery level, the level already alerted and when it was last seen | Alert once per charge, also after reconnecting; the charge in progress is never in backups |
 | Bounded connection events with timestamps, failure codes and recording state | Explain connection losses without saving credentials or packet contents |
 | Bounded control events: time, control, change type (set, try, set back, read), the value sent, the scooter's answer or Volt's reason for refusing, the value read back, how long it took; once per connection, Volt's version, the model ID and layer, and meter and controller firmware | Explain "this control doesn't work on my model" reports; never the PIN, owner key, serial, address, names, locations or packet bytes |
@@ -41,9 +42,11 @@ are removed, oldest first, to stay within that limit. With
 **Record charges automatically** on (off by default), a charge recording can start
 by itself whenever Volt is connected and the scooter starts charging; it is stored
 the same way, only on your phone, and nothing leaves the phone unless you send or
-export it. It rotates with the others, oldest first, whoever started them. Phone
-location and motion sensors run only during ride recording when enabled and
-permitted. A foreground notification supports background recording; Android or
+export it. It rotates with the others, oldest first, whoever started them. The
+phone's sensors run only during ride recording: GPS when **GPS route** is on (the
+default) and Location is permitted, motion when **Motion sensors** is on (the
+default), and the barometer whenever the phone has one. Both switches are in
+**Ride → Recording settings**. A foreground notification supports background recording; Android or
 device restrictions can still interrupt it.
 
 Connection diagnostics retain at most 200 coarse events in private device-local storage.
@@ -113,8 +116,10 @@ provider receives your IP address and viewed map area; choose **Enable basemap**
 **Cancel**. Cancel keeps tiles off. Once you approve, that acknowledgement is
 remembered too. Backups with App preferences include both, and the restore preview says "Online map: on" when it will be on.
 The after-ride **Just back** card on Clean Home has its own **Basemap** button in its
-route panel's corner (also in Map settings, as **Home**). It also starts off, is remembered separately (in backups too),
+route panel's corner (also in Map settings, as **Map on Home's last ride**). It also starts off, is remembered separately (in backups too),
 uses the same provider, and asks the same one-time question if you haven't approved it yet.
+To stop all map requests, set **Online map** to Off in Map settings and turn off
+**Map on Home's last ride** there too.
 
 When enabled, the app requests visible map tiles from
 OpenStreetMap by default, or from USGS Topo (United States only) or your chosen
@@ -128,11 +133,11 @@ switch to OpenStreetMap, saying its servers would then receive your map area.
 and Volt does not ask again.
 Requests reveal your network address, the requested map area and zoom, and an
 app/version User-Agent to that provider. A visible area can reveal where you
-rode even though Volt does not upload a route file. Tiles are cached locally;
-there is no bulk map download. GPS and the locally drawn route work without
+rode even though Volt does not upload a route file. Tiles you view are kept on
+the phone (see the table above); there is no bulk map download. GPS and the locally drawn route work without
 tiles or an internet connection.
 
-**Reports you choose to email.** Volt itself sends nothing. When it offers to share a compatibility report (after connecting a model it has none for) or a scooter's connection details (after two failed first connections), it opens your email app with the text in the message body, addressed to `volt-reports@jjricks.com`. You can read, edit or discard the message before sending. Reports contain the scooter's numeric Model ID, its read-only check or connection steps and error codes, Volt's version and, for connection details, your Android version and phone model. They also carry anything you add: the model you pick or type, and the names you give its drive modes. They never contain a serial, MAC address, owner key, PIN, scooter or owner names, routes or wall-clock times. **Report an issue** (at the bottom of **Settings**, and in **Service → Issue reports**) works the same way: it opens a draft to that address holding only a prompt, Volt's version, your Android version and phone model, and the selected scooter's model name. Your email provider handles the message like any other.
+**Reports you choose to email.** Volt itself sends nothing. When it offers to share a compatibility report (after connecting a model it has none for) or a scooter's connection details (after two failed first connections), it opens your email app with the text in the message body, addressed to `volt-reports@jjricks.com`. **Share** in the compatibility report's preview opens Android's share sheet instead, where you pick the app. You can read, edit or discard the message before sending. Reports contain the scooter's numeric Model ID, its read-only check or connection steps and error codes, Volt's version and, for connection details, your Android version and phone model. They also carry anything you add: the model you pick or type, and the names you give its drive modes. They never contain a serial, MAC address, owner key, PIN, scooter or owner names, routes or wall-clock times. **Report an issue** (at the bottom of **Settings**, and in **Service → Issue reports**) works the same way: it opens a draft to that address holding only a prompt, Volt's version, your Android version and phone model, and the selected scooter's model name. Your email provider handles the message like any other.
 
 **Diagnostics in report emails.** Before **Report an issue** or the checker's **Email to Volt** opens your email app, a short sheet offers **Include diagnostics**, ticked by default. It attaches one file, `volt-diagnostics.json`: Volt's version, your Android version and phone model, the finished compatibility check's report if there is one, the connection events, the control log, the selected scooter's charging schedule record (its times, battery levels and outcome, and the last Scheduled charging test's time, result and measured offset), that scooter's charge evidence (its recent schedule plans and tests, when charging started and stopped with the battery readings at those moments, readings around a scheduled start, how each schedule change ended, and schedule or lock changes Volt didn't make; described under the control log above), the current readings without the scooter and battery serials or raw payloads, and, read from your phone as the file is made: Volt's version code and how it was installed (Play Store, package installer, adb or other, never the installer's name), your phone's and Volt's language, text size, dark mode, screen size, whether battery optimisation, power saving or background limits apply to Volt, notification, Bluetooth and location permissions and whether location and Bluetooth are on; a fixed list of Volt's settings (switches, numbers and choices such as **Stay connected in background**, units or the selected scooter's charge alerts; any text that isn't one of those shows only as "(set)"); how many scooters are saved and how the selected one was set up: a fixed word for how its owner key reached Volt (made by Volt, typed, captured with Shizuku, a helper's file from the Chrome and USB or computer route, another setup file, or unknown), whether a key Volt made was offered to a scooter, refused or accepted, owner or shared user, whether a key, scooter address and serial are saved (yes or no only) and the model ID the scooter advertised, if Volt captured it; how many ride and charge recordings there are, their size and age, and the newest ride's and charge's length, sample count and how it ended (never routes, places, names or notes); a free-space class; the last time Volt crashed, if it has, with the error's type and where in Volt's own code (never its message); clock changes seen in the connection events; the drive mode codes the current connection reported with the top speed seen in each, and whether its current reports a direction; and how many live frames of each kind the scooter has sent on the current connection, how long ago the last of each arrived, and whether Volt judged the scooter switched off (and why). It never contains your owner key, PIN, serial, scooter address, location or routes, or scooter or profile names; Volt also withholds the file entirely if any saved scooter's serial, address or owner key would appear in it, or a scooter's chosen name in any of its values (a name that is one of the file's own words, such as "Scooter", or a model's name, says nothing about you and does not count), or anything shaped like a Bluetooth address, an email address, a coordinate or a path to your phone's storage. **Preview** shows the exact file. The diagnostics stay on your phone until you send such an email: sending them is opt-out per email. Untick **Include diagnostics** and the email goes without the file, as before; Volt remembers that choice for the next email. Each email's file is written once to Volt's private cache and never changed, and only the email app you send to is allowed to read it, for that email. Each time Volt prepares a new file, it first deletes earlier ones that are over a day old or beyond the ten most recent, so until your next report with diagnostics the last ones stay in that private cache (Android may also clear it).
 
@@ -178,7 +183,7 @@ if you do not want them retained there.
 | Ride CSV/JSON/GPX | Timestamps and measurements; phone/joined/route exports can include precise locations |
 | Charge JSON | Electrical samples, times, gaps and charger label; excludes owner credentials, names, addresses, PINs and locations |
 | Charge recordings email file (`volt-charge-recordings.json`, or `volt-charge-recordings.json.gz` compressed when over 25 MB) | The same content as Charge JSON |
-| Ordinary diagnostics | Readings, diagnostic payloads and bounded connection events, potentially device serials in readings; excludes owner identity and PIN responses |
+| Diagnostics export (**Data → Diagnostics → Export**, `navee-diagnostics.json`) | Every reading, raw diagnostic payloads and bounded connection events, including the scooter's serial number and the battery's raw serial reply once read; excludes owner identity and PIN responses |
 | Report email diagnostics file (`volt-diagnostics.json`) | Volt and Android versions, phone model, the compatibility report above when one is finished, connection events, control events (with the start time and clock Volt sent), the charging schedule record, the selected scooter's charge evidence (plans, tests, charging start and stop times with battery readings, readings around a start, and changes Volt didn't make), readings without serials or raw payloads, phone and app state, listed settings, the saved scooter count and how the selected scooter was set up (key route word, a made key's state, role, whether a key, address and serial are saved, advertised model ID), recording counts and sizes, free space class, the last crash's type and Volt frames, clock changes, and the connection's drive modes and current direction; excludes owner identity, PINs, serials, addresses, names, locations and routes |
 | Compatibility report | Model ID, region and SKU derived from the serial, firmware versions, read outcomes and lengths, status-field presence and setting values, and control decisions; excludes the serial, scooter address, owner identity, PINs, names, times of day, routes and raw payloads. A fresh random report ID is used each time; it is not stored. Guided tests and Experimental controls tries add the setting, its before and tried values, step outcomes with times relative to the try, your yes/no answer, whether it was set back or kept, and for tries the result and the model layer |
 
@@ -209,7 +214,8 @@ still reveal device identifiers, usage times, or other personal context.
 
 Use the history controls, ride deletion, charge-history clearing, or profile
 removal for individual categories. Removing a profile does not delete its saved
-rides. Android **Clear storage** or uninstall removes Volt's private data; it
+rides. Map tiles are cleared separately with **Clear** in Map settings; deleting
+rides or clearing history does not remove them. Android **Clear storage** or uninstall removes Volt's private data; it
 does not delete exports, browser recovery data, or copies synced elsewhere.
 Finish setup recovery before clearing app or browser storage. Remove exported
 copies separately, and revoke USB/Shizuku authorizations if no longer needed.
@@ -253,7 +259,8 @@ address and the map area. Once you agree, Apple's servers receive what any map a
 requests carry: your network address and the area and zoom being shown. Apple handles
 that under [its own privacy policy](https://www.apple.com/legal/privacy/). The route is
 drawn on the phone; Volt doesn't upload the route file. The map choices are kept and
-backed up as on Android.
+backed up as on Android. Volt for iPhone keeps no map tile store of its own; MapKit
+caches map data as iOS manages it.
 
 **Reports go through Mail.** Report an issue, the compatibility and connection reports,
 and charge recordings you choose to email open a draft in Apple's Mail, addressed to
@@ -280,7 +287,10 @@ the iPhone's own iCloud or computer backup includes Volt's data: settings, saved
 rides, charge recordings and history, and the owner keys as described above. A few
 rebuildable or temporary folders are left out: the ride list's index, the short-ride Undo
 hold, the diagnostics logs, and the working files of a backup or restore. Turn off iCloud
-Backup for Volt in the iPhone's Settings if you don't want it there.
+Backup for Volt in the iPhone's Settings if you don't want it there. Volt's backup password
+covers only its own `.voltbackup` files. These iPhone backups follow iOS's settings
+instead: iCloud Backup, or a computer backup that is encrypted only if you turn on its
+encryption.
 
 **Exports and Auto-save rides** go where you pick through iOS's file picker or share
 sheet. Auto-save rides keeps access to the one folder you chose, and gives it up when the
