@@ -68,6 +68,8 @@ def todays_page():
         out['img/' + image.name] = image.read_bytes()
     for weight in ('regular', 'medium', 'semibold', 'bold'):
         out['fonts/saira-%s.ttf' % weight] = (APP / 'res' / 'font' / ('saira_%s.ttf' % weight)).read_bytes()
+    for name in ('index.html', 'privacy.css'):
+        out['privacy/' + name] = (src / 'privacy' / name).read_bytes()
     out['THIRD-PARTY-NOTICES.txt'] = (b'Volt homepage: third-party notices\n\n=== Saira typeface (regular, medium, semibold, bold) ===\n'
                                       + (APP / 'licenses' / 'Saira-OFL.txt').read_bytes())
     return out
@@ -128,10 +130,30 @@ class BuildContract(unittest.TestCase):
             self.assertEqual(name.split('.')[0], hashlib.sha256(data).hexdigest(), name)
         self.assertFalse([p for p in (self.dist / 'cards').rglob('*') if p.is_dir()], 'cards/ is flat')
 
+    def test_every_variant_serves_the_privacy_policy(self):
+        """Play Console and the apps link to https://volt.jjricks.com/privacy/, so it must be there whichever variant
+        is live, at / and under /preview/<name>/, with the page's own stylesheet and the fonts it names."""
+        page = (SITE / 'src' / 'privacy' / 'index.html').read_bytes()
+        css = (SITE / 'src' / 'privacy' / 'privacy.css').read_bytes()
+        built = sorted(p for p in (self.dist / 'variants').iterdir() if p.is_dir())
+        self.assertIn('zz-test', [p.name for p in built])
+        for folder in built + [self.dist]:
+            self.assertEqual((folder / 'privacy' / 'index.html').read_bytes(), page, folder)
+            self.assertEqual((folder / 'privacy' / 'privacy.css').read_bytes(), css, folder)
+            for font in re.findall(r'url\("\.\./(fonts/[a-z-]+\.ttf)"\)', css.decode()):
+                self.assertTrue((folder / font).is_file(), '%s: %s' % (folder, font))
+        text = page.decode()
+        self.assertIn('<link rel="canonical" href="https://volt.jjricks.com/privacy/">', text)
+        self.assertIn('Privacy policy', text)
+        self.assertIn('mailto:volt-reports@jjricks.com', text, 'Play requires a privacy contact')
+        self.assertIn('https://volt.jjricks.com/privacy/', (SITE / 'src' / 'sitemap.xml').read_text())
+        self.assertEqual(checker.check_folder(SITE / 'src'), [], 'the policy meets the homepage contract (CSP, relative URLs)')
+
     def test_variant_gets_shared_files_and_keeps_its_own(self):
         out = files(self.dist / 'variants' / 'zz-test')
         original = files(self.dist / 'variants' / 'original')
-        for name in [n for n in SHARED if n != 'og.png'] + ['THIRD-PARTY-NOTICES.txt', 'fonts/saira-bold.ttf', 'img/phone-home.webp']:
+        for name in [n for n in SHARED if n != 'og.png'] + ['THIRD-PARTY-NOTICES.txt', 'fonts/saira-bold.ttf', 'img/phone-home.webp',
+                                                            'privacy/index.html', 'privacy/privacy.css']:
             self.assertEqual(out[name], original[name], name)
         self.assertEqual(out['og.png'], b'variant og', 'a variant overrides a shared file at the same path')
         self.assertEqual(out['img/extra.webp'], b'extra')
