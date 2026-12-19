@@ -668,6 +668,8 @@
     <string name="more_about_data_note">Todos os dados ficam neste telemóvel. «Cópia de segurança e restauro» está em «Definições».</string>
     <!-- src:1a751189b102df124580ebe64eaae2545a1cd4e0 -->
     <string name="more_about_online_map">Mapa online</string>
+    <!-- src:81062f739bbc00b2c9bc3c37fe2c4ab67a35a01e -->
+    <string name="more_about_privacy_policy">Política de privacidade</string>
     <!-- src:4bd368f28de01f04ce96ffa9ef018cace5a5190e -->
     <string name="more_about_activity">Atividade da ligação</string>
     <!-- src:f002815c4d16354e71ab0a1d8b263a34c05dac0e -->
