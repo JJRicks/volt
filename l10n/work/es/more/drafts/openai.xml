@@ -340,6 +340,7 @@
     <string name="more_about_your_data" volt:src="bff068be8607335f2e381f25fe22f5632c537e5e">Tus datos</string>
     <string name="more_about_data_note" volt:src="c98d3e9202d1b276d52fccbfd99f0106616db70b">Todos los datos permanecen en este teléfono. «Copia de seguridad y restauración» está en «Ajustes».</string>
     <string name="more_about_online_map" volt:src="1a751189b102df124580ebe64eaae2545a1cd4e0">Mapa en línea</string>
+    <string name="more_about_privacy_policy" volt:src="81062f739bbc00b2c9bc3c37fe2c4ab67a35a01e">Política de privacidad</string>
     <string name="more_about_activity" volt:src="4bd368f28de01f04ce96ffa9ef018cace5a5190e">Actividad de conexión</string>
     <string name="more_about_licenses" volt:src="f002815c4d16354e71ab0a1d8b263a34c05dac0e">Licencias y atribuciones</string>
     <string name="more_about_connect" volt:src="abd864e29cbef410bdc078552ce25130279e1592">Conectar el patinete seleccionado</string>
