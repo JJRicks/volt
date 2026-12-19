@@ -34,11 +34,14 @@ NEW IN 2.0.10
 - Settings > About & permissions: a Privacy policy row (Your data, after
   Online map) opens https://volt.jjricks.com/privacy/ in the browser; in
   Settings search; in all ten languages.
+- Short-ride bar: Undo ignores taps for its first half second (a stray
+  tap, e.g. on Lock, no longer keeps a too-short ride); "Ride kept"
+  confirms an Undo; TalkBack and Switch Access aren't held back.
 - A Google Play build (VOLT_STORE=play, an app bundle; closed testing
   first): Volt's drawings instead of NAVEE product photos; no Shizuku
   capture and no computer helper route in setup; Check for updates opens
   Volt's Play page, with no automatic update check. Same sources, version
-  and versionCode as the GitHub APK, which is otherwise unchanged.
+  and versionCode as the GitHub APK, which keeps all three.
 Full list: CHANGELOG.md.
 
 PREVIOUSLY IN 2.0.9
