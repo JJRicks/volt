@@ -48,7 +48,7 @@ abstract class ChargePicture {
             Bitmap cut = cut(context.getResources(), wire.key, ChargeWireView.resource(wire.key), wire.width, wire.height);
             return cut == null ? null : new ChargeWireView(context, ui, wire, cut);
         }
-        ChargeFolded.Model folded = ChargeFolded.forKey(shown);
+        ChargeFolded.Model folded = StoreBuild.PLAY ? ChargeFolded.forKey(shown, true) : ChargeFolded.forKey(shown);
         if (folded != null) {
             Bitmap cut = cut(context.getResources(), folded.key + "_folded", ChargeFoldedView.resource(folded.key), folded.width, folded.height);
             return cut == null ? null : new ChargeFoldedView(context, folded, cut);

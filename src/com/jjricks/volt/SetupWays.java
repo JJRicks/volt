@@ -87,6 +87,15 @@ final class SetupWays {
 
     private SetupWays() { }
 
+    /**
+     * A saved route word as this build takes it: on Play, a route it doesn't offer (Shizuku or the computer helper, saved
+     * by a GitHub build before Play's was installed over it) becomes the Chrome and USB route, which shares the computer
+     * route's pages. Every other word is kept.
+     */
+    static String offeredRoute(Build build, String route) {
+        return build == Build.PLAY && (SHIZUKU.equals(route) || CAPTURE.equals(route)) ? WEBADB : route;
+    }
+
     /** The routes a build offers, in Other ways' order. Play can't run Shizuku or the computer helper. */
     static List<String> offered(Build build) {
         List<String> all = new ArrayList<>(ORDER);

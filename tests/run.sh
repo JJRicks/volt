@@ -189,6 +189,8 @@ sources+=("$APP_DIR/src/com/jjricks/volt/KeyRoute.java" "$APP_DIR/src/com/jjrick
 sources+=("$APP_DIR/src/com/jjricks/volt/AccountNumber.java" "$TEST_DIR/AccountNumberTest.java")
 # Setup's questions and "Best ways for you" (2.0.8): the ranking, and the connection report's setup record.
 sources+=("$APP_DIR/src/com/jjricks/volt/SetupWays.java" "$TEST_DIR/SetupWaysTest.java")
+# The Google Play build's Java side: its flag, its update page, its setup routes and its drawings (StoreBuild).
+sources+=("$APP_DIR/src/com/jjricks/volt/StoreBuild.java" "$TEST_DIR/PlayBuildTest.java")
 # The iPhone parity kit's exporter (reads ProtocolTest's and TelemetryTest's fixtures; run after javac, below).
 sources+=("$TEST_DIR/ParityExport.java" "$TEST_DIR/ParityExportCharging.java")
 # Every exporter tests/parity-exports.tsv lists (one line per file, sorted: add a line there, not here). Extra sources an
@@ -427,12 +429,15 @@ java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.KeyRouteTest
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.ScooterProfilesTest "$APP_DIR/ios/VoltKit/Sources/VoltKit/Controls/ScooterModels.swift"
 (cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.AccountNumberTest)
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.SetupWaysTest
+(cd "$APP_DIR" && java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.PlayBuildTest)
 java -cp "$TEST_BUILD_DIR/classes" com.jjricks.volt.Ut5MaxFastChargeReferenceTest "$TEST_DIR/fixtures/ut5-max-fast-charge-calibration.csv"
 
 for name in StockVoltageReferenceTest; do java -cp "$TEST_BUILD_DIR/classes" "com.jjricks.volt.$name"; done
 
 # build.sh versionName: dev marker, release flag, trees that aren't their own checkout.
 bash "$TEST_DIR/build-version-test.sh"
+# The Google Play bundle's build steps (tools/play/play_build.py, build.sh's VOLT_STORE) on the real manifest, res and store-art.
+python3 -I "$TEST_DIR/play-build-test.py"
 # The validation runner's manifest stays under Android 16's cap of 100 instrumentation elements (ValidationPart).
 python3 -I "$TEST_DIR/validation-manifest-test.py"
 # The owner-ride checker for faster readings in ride recordings (tools/fast_recording_check.py) on synthetic journals.

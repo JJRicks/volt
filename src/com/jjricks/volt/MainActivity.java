@@ -5927,8 +5927,8 @@ public final class MainActivity extends Activity implements ScreenHost {
         if(!preparingExports.isEmpty()||documents.contains("path")||applyingOwnerImport||pendingOwnerFile().exists()||new File(getFilesDir(),"pending-owner-import.tmp").exists()){
             toast(M.mainImportFinishFirst());return;
         }
-        ShizukuCaptureClient capture=ShizukuCaptureClient.get(this);
-        if(capture.busy||capture.pendingCleanup()){toast(T.mainImportFinishShizuku());return;}
+        if(!StoreBuild.PLAY){ShizukuCaptureClient capture=ShizukuCaptureClient.get(this);
+        if(capture.busy||capture.pendingCleanup()){toast(T.mainImportFinishShizuku());return;}}
         if(scooterService==null)scooterService=ScooterService.currentForMaintenance();
         String unavailable=scooterService==null?null:scooterService.dataMaintenanceUnavailable();
         if(unavailable!=null){toast(unavailable);return;}
@@ -5972,7 +5972,7 @@ public final class MainActivity extends Activity implements ScreenHost {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==ShizukuSetupActivity.REQUEST){
+        if(!StoreBuild.PLAY&&request==ShizukuSetupActivity.REQUEST){
             if(result==ShizukuSetupActivity.RESULT_IMPORT_BACKUP&&onboarding!=null){onboarding.showImport();return;}
             OwnerIdentityParser.Result owner=ShizukuCaptureClient.get(this).takeApproved();
             if(result==RESULT_OK&&owner!=null){try{

@@ -35,9 +35,9 @@ public final class UpdateCheckJob extends JobService {
     private static SharedPreferences settings(Context context) {
         return context.getSharedPreferences("app_settings", Context.MODE_PRIVATE);
     }
-    /** On only with both the switch and the owner's consent to ask GitHub. */
+    /** On only with both the switch and the owner's consent to ask GitHub; never in the Play build, which Play updates. */
     static boolean enabled(SharedPreferences settings) {
-        return settings.getBoolean(UpdateSchedule.AUTO, false) && settings.getBoolean(UpdateCheck.CONSENT, false);
+        return !StoreBuild.PLAY && settings.getBoolean(UpdateSchedule.AUTO, false) && settings.getBoolean(UpdateCheck.CONSENT, false);
     }
 
     /** Process start: schedule the job when the check is on and none is waiting, cancel it when off. Never throws. */
@@ -46,7 +46,7 @@ public final class UpdateCheckJob extends JobService {
             SharedPreferences settings = settings(context);
             JobScheduler jobs = context.getSystemService(JobScheduler.class);
             if (jobs == null) return;
-            if (!enabled(settings)) jobs.cancel(JOB_ID);
+            if (StoreBuild.PLAY || !enabled(settings)) jobs.cancel(JOB_ID);
             else if (jobs.getPendingJob(JOB_ID) == null) schedule(context, settings);
         } catch (RuntimeException unavailable) {
             // As in schedule: the next start tries again.

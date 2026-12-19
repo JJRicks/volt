@@ -4,8 +4,9 @@ Every scooter picture Volt bundles in `res/drawable-nodpi` is a NAVEE photo, and
 established (NOTICE). App store builds bundle these original drawings instead. The GitHub builds keep the photos for now.
 
 - `res/drawable-nodpi/*.webp`: one drawing for each of the 57 photos, with the same file name and pixel size. That covers
-  40 main pictures, 15 folded stills and 2 charging pictures. The folder is laid out as an Android resource root, so a
-  Play flavour can overlay it on `res/` with no renames.
+  40 main pictures, 15 folded stills and 2 charging pictures. The folder is laid out as an Android resource root, and
+  Android's Play bundle (`VOLT_STORE=play bash build.sh`, [docs/play-build.md](../docs/play-build.md)) puts it over `res/`
+  with no renames: `tools/play/play_build.py` refuses a photo without a drawing and any photo left in the bundle.
 - `svg/*.svg`: the hand-written sources. They hold no photo pixels, no tracing, and no wordmark, logo or model lettering
   (StoreArtScriptTests checks that they have no `<text>`, `<image>` or outside links).
 - `tools/measure-geometry.py`: re-measures the charging pictures' placement numbers on both sets (numpy and `dwebp`).

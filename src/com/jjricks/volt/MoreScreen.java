@@ -2870,22 +2870,25 @@ public final class MoreScreen implements AppScreen {
     private void updates() {
         updatesTitle = label(T.moreUpdatesTitle());
         LinearLayout box = group();
-        Row[] auto = new Row[1];
-        auto[0] = toggleRow(box, "clock", T.moreUpdatesAuto(), T.moreUpdatesAutoSub(), on -> automaticUpdates(auto[0], on));
-        auto[0].view.setTag("update_auto");
-        // The narrow-label ladder: the full title in up to two lines, else the short one under the Updates header;
-        // the title and the switch keep the full wording as their spoken text.
-        StatusRungs ladder = new StatusRungs(auto[0].title); ladder.maxLines = 2;
-        auto[0].title.addOnLayoutChangeListener(ladder);
-        CharSequence[] rungs = {T.moreUpdatesAuto(), T.moreUpdatesAutoShort()};
-        ladder.show(rungs);
-        updatesAuto = auto[0];
-        // The menu makes room for the last rung's longest word, so the ladder always has a whole-word rung.
-        ((RowLine) auto[0].view).fallback = rungs[rungs.length - 1];
-        valueRefreshers.add(() -> {
-            refreshSwitch(auto[0], UpdateCheckJob.enabled(settings()), true);
-            auto[0].toggle.setContentDescription(T.morePlain(T.moreUpdatesAuto()));
-        });
+        // The Play build has no automatic check: Play updates Volt (StoreBuild.PLAY).
+        if (!StoreBuild.PLAY) {
+            Row[] auto = new Row[1];
+            auto[0] = toggleRow(box, "clock", T.moreUpdatesAuto(), T.moreUpdatesAutoSub(), on -> automaticUpdates(auto[0], on));
+            auto[0].view.setTag("update_auto");
+            // The narrow-label ladder: the full title in up to two lines, else the short one under the Updates header;
+            // the title and the switch keep the full wording as their spoken text.
+            StatusRungs ladder = new StatusRungs(auto[0].title); ladder.maxLines = 2;
+            auto[0].title.addOnLayoutChangeListener(ladder);
+            CharSequence[] rungs = {T.moreUpdatesAuto(), T.moreUpdatesAutoShort()};
+            ladder.show(rungs);
+            updatesAuto = auto[0];
+            // The menu makes room for the last rung's longest word, so the ladder always has a whole-word rung.
+            ((RowLine) auto[0].view).fallback = rungs[rungs.length - 1];
+            valueRefreshers.add(() -> {
+                refreshSwitch(auto[0], UpdateCheckJob.enabled(settings()), true);
+                auto[0].toggle.setContentDescription(T.morePlain(T.moreUpdatesAuto()));
+            });
+        }
         Row check = row(box, "download", T.moreAboutCheckUpdates(), null, this::checkForUpdates);
         check.view.setTag("check-updates");
     }
@@ -2919,9 +2922,13 @@ public final class MoreScreen implements AppScreen {
     /** Its own request code; MainActivity ignores the answer, and the job checks the permission when it posts. */
     private static final int UPDATE_NOTICE_PERMISSION = 5626;
 
-    /** Manual update check. The first time, say what asking GitHub reveals; Volt never downloads or installs (the browser does). */
+    /**
+     * Manual update check. The first time, say what asking GitHub reveals; Volt never downloads or installs (the browser does).
+     * The Play build never asks GitHub: it opens Volt's Play page, as Play updates Volt (tools/play/play_build.py checks it).
+     */
     void checkForUpdates() {
         if (closed) return;
+        if (StoreBuild.PLAY) { openPlayPage(); return; }
         SharedPreferences settings = settings();
         if (settings.getBoolean(UpdateCheck.CONSENT, false)) { runUpdateCheck(); return; }
         LinearLayout box = dialogBox(T.moreUpdateAskTitle(),
@@ -3044,6 +3051,20 @@ public final class MoreScreen implements AppScreen {
         if (closed || foot.getParent() == null) return false;
         boolean scrolls = PinnedFooter.scrolls(frame.getHeight(), foot.getHeight(), body.getHeight(), ui.dp(PinnedFooter.MIN_BODY_DP));
         return scrolls != (foot.getParent() == content);
+    }
+    /**
+     * The Play build's "Check for updates": Volt's page in the Play Store app, else on the web (StoreBuild.PLAY_PAGES).
+     * A Play install always has the Play Store app; a phone with neither it nor a browser gets nothing to open.
+     */
+    private void openPlayPage() {
+        for (String page : StoreBuild.PLAY_PAGES) {
+            try {
+                host.activity().startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(page)));
+                return;
+            } catch (android.content.ActivityNotFoundException none) {
+                // The next page: the web, for a phone without the Play Store app.
+            }
+        }
     }
     /** The browser gets the APK (safeDownload) or the release page (safePage), never anything else; Volt downloads nothing. */
     private void openRelease(UpdateCheck.Result r) {
@@ -3474,10 +3495,13 @@ public final class MoreScreen implements AppScreen {
     private void licenses() {
         LinearLayout box = dialogBox(T.moreAboutLicenses(), null);
         note(box, "Saira typeface\nCopyright 2020 The Saira Project Authors. SIL Open Font License 1.1; not covered by the app's MIT licence.");
-        note(box, "Shizuku API 13.1.5\nCopyright (c) 2021 RikkaW. MIT License. Optional phone-only owner setup.");
-        note(box, "AndroidX annotations 1.3.0\nCopyright The Android Open Source Project. Apache License 2.0.");
+        // The Play build bundles neither Shizuku (nor the annotations only it used) nor the photos (StoreBuild.PLAY).
+        if (!StoreBuild.PLAY) {
+            note(box, "Shizuku API 13.1.5\nCopyright (c) 2021 RikkaW. MIT License. Optional phone-only owner setup.");
+            note(box, "AndroidX annotations 1.3.0\nCopyright The Android Open Source Project. Apache License 2.0.");
+        }
         note(box, "Protocol research reference\npepperonas/navee-st3-pro, MIT License.");
-        note(box, "UT5 MAX, N65i and ST3 Pro photos\n© NAVEE; not covered by app licence.");
+        if (!StoreBuild.PLAY) note(box, "UT5 MAX, N65i and ST3 Pro photos\n© NAVEE; not covered by app licence.");
         note(box, "Maps\nMap data and tiles belong to the selected provider. USGS Topo: U.S. Geological Survey, National Geospatial Program. OpenStreetMap: © OpenStreetMap contributors.");
         LinearLayout notices = ui.groupCard(); notices.setBackground(null); notices.setPadding(0, 0, 0, 0); box.addView(notices);
         row(notices, "copy", T.moreNoticesView(), null, this::fullNotices);
