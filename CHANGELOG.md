@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.0.10 — 2026-12-19
+
+Volt 2.0.10 adds a link to Volt's privacy policy in Settings, and it's the first version of Volt on Google Play, starting with a closed test. The Play version leaves out a few things Play's rules don't allow. The APK on GitHub otherwise works as before.
+
+- **Privacy policy in Settings.** **Settings › About & permissions** now has a **Privacy policy** row under **Your data**, after **Online map**. It opens Volt's privacy policy, volt.jjricks.com/privacy, in your browser. Searching Settings for it finds it too.
+- **Volt on Google Play.** Volt is coming to Google Play, with a closed test first before it's open to everyone. The Play version is built from the same code as the APK on GitHub and has the same version number, with the differences below.
+- **Drawings instead of product photos (Play).** The Play version pictures scooters with Volt's own drawings instead of NAVEE's product photos.
+- **No Shizuku capture or computer helper (Play).** Setup on the Play version doesn't offer **Use Shizuku on this phone** or **Capture it from the NAVEE app**. Every other way in stays: a key or backup you already have, typing a 12-character owner key, an owner setup file, **Use Chrome and a USB cable**, **Use your NAVEE account number**, and a new owner key for a scooter with no owner.
+- **Updates through Play (Play).** On the Play version, **Check for updates** opens Volt's page in the Play Store, and there's no automatic update check.
+- **The APK on GitHub is unchanged otherwise.** It keeps the product photos, every way in during setup, and its own update check, by hand or once a day.
+- **Languages:** all new text in this release is translated in all ten beta languages, with no English fallback. The What's new notes themselves stay in English.
+
+### Upgrading
+
+- Nothing needs doing to update, and scooters you've already set up keep working as before.
+
 ## 2.0.9 — 2026-12-10
 
 Volt 2.0.9 puts the faster live readings into your ride recordings, so a ride's speed and power graphs are more accurate. Riding mode can ignore the phone's volume buttons when a phone mount presses one, with an on-screen volume slider instead. A lock switch now says **Updating…** until the scooter confirms a change, and restoring a backup shows a progress bar that says what it's doing, and finishes sooner.
