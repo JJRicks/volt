@@ -2860,11 +2860,18 @@ public final class MoreScreen implements AppScreen {
         LinearLayout maps = group();
         Row online = row(maps, "map", T.moreAboutOnlineMap(), null, this::mapSettings);
         valueRefreshers.add(() -> online.value(basemapSummary()));
+        row(maps, "shield", T.moreAboutPrivacyPolicy(), null, this::privacyPolicy);
         LinearLayout more = group();
         needsService(row(more, "stats", T.moreAboutActivity(), null, this::commandEvidence));
         row(more, "copy", T.moreAboutLicenses(), null, this::licenses);
         // Connect asks for the permission itself while it is missing (MainActivity.connect).
         needsService(row(more, "bluetooth", T.moreAboutConnect(), null, host::connect));
+    }
+
+    /** The privacy policy row: the page in the browser. */
+    private void privacyPolicy() {
+        try { host.activity().startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(PRIVACY_POLICY_URL))); }
+        catch (android.content.ActivityNotFoundException none) { host.toast(T.onboardingNoBrowser()); }
     }
 
     // ---- Updates ------------------------------------------------------------------------

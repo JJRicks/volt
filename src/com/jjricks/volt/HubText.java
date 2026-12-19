@@ -805,6 +805,7 @@ public final class HubText {
             case HubPages.SETTINGS_HOME: return new Msg[] {M.homeMomentCharging(), M.homeMomentRide()};
             case HubPages.SETTINGS_SCOOTERS: return new Msg[] {M.morePrefsAutoConnect(), M.morePrefsBackground(), M.morePrefsRefresh()};
             case HubPages.SETTINGS_ABOUT: return new Msg[] {M.moreAboutNearby(), M.moreAboutLocation(), M.moreAboutNotifications(),
+                    M.moreAboutPrivacyPolicy(),
                     M.moreAboutOnlineMap(), M.moreAboutActivity(), M.moreAboutLicenses(), M.moreAboutConnect(), M.moreNoticesView()};
             // Then Scene, a row shown only while simulating, whose English is in the page's own words (#533 review, F05).
             case HubPages.SETTINGS_DEVELOPER: return new Msg[] {M.moreDevCompat(), M.moreDevSimulate(), M.moreDevSimulatedModel(), M.moreDevSimulationScene(),
